@@ -306,6 +306,9 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm "ghcr.io/${{ github.repository_owner }}/attackbox:${{ github.sha }}" /opt/versions.sh | tee versions.txt
+          # The version list also goes out as annotations, which is the only
+          # channel that can be read back without downloading the log.
+          head -n 40 versions.txt | sed 's/^/::notice::version /' || true
           {
             echo "### attack box image"
             echo '```'
