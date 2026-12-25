@@ -299,6 +299,7 @@ static void on_error(j_common_ptr c) {
   longjmp(e->jb, 1);
 }
 static void on_msg(j_common_ptr c, int level) { (void)c; (void)level; }
+static void on_output(j_common_ptr c) { (void)c; }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   struct jpeg_decompress_struct cinfo;
@@ -309,7 +310,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   cinfo.err = jpeg_std_error(&jerr.pub);
   jerr.pub.error_exit = on_error;
   jerr.pub.emit_message = on_msg;
-  jerr.pub.output_message = on_msg;
+  jerr.pub.output_message = on_output;
   if (setjmp(jerr.jb)) {
     jpeg_destroy_decompress(&cinfo);
     free(buf);
