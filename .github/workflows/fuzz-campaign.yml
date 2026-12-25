@@ -86,8 +86,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$WORK" && cd "$WORK"
-          git clone --depth 1 --branch v4.21c https://github.com/AFLplusplus/AFLplusplus.git afl
-          cd afl && make -j"$(nproc)" source-only >/dev/null && sudo make install >/dev/null
+          git clone --depth 1 --branch v4.40c https://github.com/AFLplusplus/AFLplusplus.git afl
+          cd afl
+          make -j"$(nproc)" source-only >/dev/null 2>&1 || \
+            make -j"$(nproc)" source-only CFLAGS="-Wno-incompatible-pointer-types" >/dev/null
+          sudo make install >/dev/null
 
       - name: Build target under ASan
         run: bash campaign/fuzz/campaign.sh build "$TARGET" "$WORK" "$OUT"
