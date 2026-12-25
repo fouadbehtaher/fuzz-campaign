@@ -173,9 +173,14 @@ CXX
   echo "::notice::libheif stage=configure done"
   echo "::notice::libheif stage=build done"
   # libheif keeps its public headers in libheif/api/libheif, not libheif/.
-  # heif_version.h is generated into the build tree, so both trees need to be on the path.
+  # heif_version.h is generated into the build tree and its location depends on
+  # the cmake layout, so find it and derive the include root instead of guessing.
+  vh=$(find build-fuzz -name heif_version.h 2>/dev/null | head -1 || true)
+  vinc=""
+  if [ -n "${vh:-}" ]; then vinc="-I$(dirname "$(dirname "$vh")")"; fi
+  echo "::notice::libheif version header at ${vh:-NOT FOUND} include=${vinc:-none}"
   clang++ -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer \
-    -Ilibheif/api -Ibuild-fuzz/libheif -Ibuild-fuzz/libheif/api -Ibuild-fuzz/libheif/api/libheif \
+    -Ilibheif/api $vinc \
     -o "$OUT/bin/fuzz_target" "$OUT/heif_fuzzer.cc" build-fuzz/libheif/libheif.a 2> "$OUT/logs/harness.log" \
     || { echo "::error::libheif harness link failed"; tail -n 20 "$OUT/logs/harness.log" | sed 's/^/::error::/'; exit 1; }
   echo "::notice::libheif stage=harness done"
