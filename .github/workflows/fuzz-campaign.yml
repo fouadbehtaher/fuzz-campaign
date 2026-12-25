@@ -110,6 +110,10 @@ jobs:
         if: always()
         run: bash campaign/fuzz/campaign.sh summarise "$TARGET" "$WORK" "$OUT"
 
+      - name: Annotate crashes (library frames only)
+        if: always()
+        run: bash campaign/fuzz/campaign.sh annotate-crashes "$TARGET" "$WORK" "$OUT"
+
       - name: Encrypt crashes, logs and labels
         if: always()
         env:
