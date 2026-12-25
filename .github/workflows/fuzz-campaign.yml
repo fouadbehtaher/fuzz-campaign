@@ -46,6 +46,8 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -64,6 +66,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: campaign
+          fetch-depth: 0
 
       - name: Clamp the time budget
         run: |
@@ -81,7 +84,7 @@ jobs:
           sudo apt-get install -y -qq clang llvm lld cmake ninja-build autoconf automake libtool \
             pkg-config zlib1g-dev libjpeg-dev libpng-dev libwebp-dev liblerc-dev \
             libssl-dev libde265-dev libx265-dev libaom-dev libarchive-dev \
-            libfreetype6-dev libopenjp2-7-dev libbz2-dev liblzma-dev libzstd-dev liblz4-dev xxd
+            libfreetype6-dev libopenjp2-7-dev libbz2-dev liblzma-dev libzstd-dev liblz4-dev xxd zip unzip
           clang --version | head -1
 
       - name: Build AFL++
@@ -97,6 +100,18 @@ jobs:
       - name: Build target under ASan
         run: bash campaign/fuzz/campaign.sh build "$TARGET" "$WORK" "$OUT"
 
+      - name: Restore the carried corpus
+        run: |
+          set -euo pipefail
+          f="campaign/corpus/$TARGET.zip"
+          mkdir -p "$OUT/corpus"
+          if [ -f "$f" ]; then
+            unzip -qo "$f" -d "$OUT/corpus"
+            echo "::notice::carried corpus restored: $(ls "$OUT/corpus" | wc -l) files from $(du -h "$f" | cut -f1)"
+          else
+            echo "::notice::no carried corpus yet for $TARGET"
+          fi
+
       - name: Seed corpus
         run: bash campaign/fuzz/campaign.sh seed "$TARGET" "$WORK" "$OUT"
 
@@ -105,6 +120,36 @@ jobs:
 
       - name: Fuzz
         run: bash campaign/fuzz/campaign.sh fuzz "$TARGET" "$WORK" "$OUT" "$BUDGET"
+
+      - name: Carry the corpus forward
+        if: always()
+        run: |
+          set -euo pipefail
+          n=$(ls "$OUT/corpus" 2>/dev/null | wc -l)
+          echo "::notice::corpus files at save: $n"
+          if [ "$n" -eq 0 ]; then echo "::notice::nothing to carry"; exit 0; fi
+          mkdir -p campaign/corpus
+          # keep the archive bounded: small inputs only, capped count
+          find "$OUT/corpus" -maxdepth 1 -type f -size -512k 2>/dev/null | head -1500 > /tmp/carry.txt || true
+          m=$(wc -l < /tmp/carry.txt)
+          if [ "$m" -eq 0 ]; then echo "::notice::nothing small enough to carry"; exit 0; fi
+          rm -f "campaign/corpus/$TARGET.zip"
+          ( cd "$OUT/corpus" && tr '\n' '\0' < /tmp/carry.txt | xargs -0 zip -q -9 "$GITHUB_WORKSPACE/campaign/corpus/$TARGET.zip" -- ) || true
+          cd "$GITHUB_WORKSPACE/campaign"
+          git config user.name "fuzz-campaign"
+          git config user.email "fuzz-campaign@users.noreply.github.com"
+          git add "corpus/$TARGET.zip"
+          if git diff --cached --quiet; then echo "::notice::corpus unchanged"; exit 0; fi
+          git commit -q -m "corpus: $TARGET ($m inputs) [skip ci]"
+          for i in 1 2 3 4 5; do
+            if git pull --rebase -q origin main && git push -q origin HEAD:main; then
+              echo "::notice::corpus committed: $m inputs, $(du -h "corpus/$TARGET.zip" | cut -f1)"
+              exit 0
+            fi
+            sleep $((i*5))
+          done
+          echo "::error::could not push the corpus for $TARGET after 5 attempts"
+          exit 0
 
       - name: Summarise (numbers only)
         if: always()
