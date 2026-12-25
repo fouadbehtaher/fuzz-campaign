@@ -336,11 +336,11 @@ libarchive_build() {
     || { echo "::error::libarchive configure failed"; tail -n 15 "$OUT/logs/cmake.log" | sed 's/^/::error::/'; exit 1; }
   cmake --build build -j"$(nproc)" --target archive_static > "$OUT/logs/build.log" 2>&1 \
     || { echo "::error::libarchive build failed"; tail -n 15 "$OUT/logs/build.log" | sed 's/^/::error::/'; exit 1; }
-  clang -O1 -g -fsanitize=address,fuzzer -fno-omit-frame-pointer \
+  clang++ -O1 -g -fsanitize=address,fuzzer -fno-omit-frame-pointer \
     -Icontrib/oss-fuzz -Ilibarchive contrib/oss-fuzz/libarchive_fuzzer.cc \
     -o "$OUT/bin/fuzz_target" build/libarchive.a -lz -lbz2 -llzma -lzstd -lz4 \
     2> "$OUT/logs/harness.log" \
-    || { echo "::error::libarchive harness link failed"; grep -o "undefined reference to [^ ]*" "$OUT/logs/harness.log" | head -5 | sed 's/^/::error::/'; tail -n 10 "$OUT/logs/harness.log" | sed 's/^/::error::/'; exit 1; }
+    || { echo "::error::libarchive harness link failed: $(grep -o 'undefined reference to [^ ]*' "$OUT/logs/harness.log" | head -2 | tr '\n' ' ') $(grep -m1 -o 'cannot find [^ ]*' "$OUT/logs/harness.log")"; exit 1; }
   emit_assets; cp "$OUT/assets/archive.dict" "$OUT/dict"
   echo libfuzzer > "$OUT/engine"
 }
