@@ -161,6 +161,14 @@ jobs:
         if: failure()
         run: |
           set -uo pipefail
+          if [ ! -f out/engine ]; then
+            echo "::error::no engine marker: the build step did not finish. Raw tails follow."
+            for f in out/logs/cmake.log out/logs/build.log out/logs/configure.log; do
+              [ -s "$f" ] || continue
+              echo "::error::==== $(basename "$f") last 20 lines, unfiltered ===="
+              tail -n 20 "$f" | sed 's/^/::error::/' || true
+            done
+          fi
           for f in out/logs/*.log; do
             [ -f "$f" ] || continue
             echo "::error::==== $(basename "$f") error lines ===="
