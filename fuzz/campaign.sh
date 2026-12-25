@@ -22,7 +22,11 @@ djvulibre_build() {
   make -j"$(nproc)" > "$OUT/logs/build.log" 2>&1
   if [ -x tools/ddjvu ]; then cp tools/ddjvu "$OUT/bin/ddjvu"; else cp libdjvu/.libs/ddjvu "$OUT/bin/ddjvu"; fi
   printf '#!/bin/sh\nexec "$(dirname "$0")/ddjvu" -format=ppm "$1" /dev/null\n' > "$OUT/bin/fuzz_target"
-  chmod +x "$OUT/bin/fuzz_target"; echo afl > "$OUT/engine"
+  chmod +x "$OUT/bin/fuzz_target"
+  # AFL runs the real binary, not the shell wrapper: the forkserver handshake
+  # does not survive the extra exec layer, which showed up as zero executions.
+  printf 'ddjvu -format=ppm @@ /dev/null\n' > "$OUT/cmd"
+  echo afl > "$OUT/engine"
 }
 
 jbig2dec_build() {
@@ -82,7 +86,9 @@ libtiff_tiffcrop_build() {
   # input, so the tool took the input as the option value and never opened the
   # fuzzed file - eight instrumented edges, which is argument parsing only.
   printf '#!/bin/sh\no=$(mktemp)\nexec "$(dirname "$0")/tiffcrop" "$1" "$o"\n' > "$OUT/bin/fuzz_target"
-  chmod +x "$OUT/bin/fuzz_target"; echo afl > "$OUT/engine"
+  chmod +x "$OUT/bin/fuzz_target"
+  printf 'tiffcrop @@ /tmp/tiffcrop-out.tif\n' > "$OUT/cmd"
+  echo afl > "$OUT/engine"
 }
 
 libtiff_pixarlog_build() {
@@ -234,9 +240,14 @@ PY
           echo "::error::$TARGET has an empty corpus, so the gate cannot measure anything and the run would be worthless."
           exit 3
         fi
+        cmd=$(cat "$OUT/cmd" 2>/dev/null || echo "@@")
+        set -- $cmd
+        bin="$OUT/bin/$1"; shift
         total=0; n=0
         for f in $seeds; do
-          timeout 25 afl-showmap -q -m none -t 2000 -o "$map.one" -- "$OUT/bin/fuzz_target" "$f" >/dev/null 2>&1 || true
+          args=""
+          for a in "$@"; do [ "$a" = "@@" ] && a="$f"; args="$args $a"; done
+          timeout 25 afl-showmap -q -m none -t 2000 -o "$map.one" -- "$bin" $args >/dev/null 2>&1 || true
           c=$(wc -l < "$map.one" 2>/dev/null || echo 0)
           total=$((total + c)); n=$((n + 1))
         done
@@ -259,8 +270,11 @@ PY
     case "$engine" in
       afl)
         export AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_NO_UI=1 AFL_NO_AFFINITY=1
+        cmd=$(cat "$OUT/cmd" 2>/dev/null || echo "@@")
+        set -- $cmd
+        bin="$OUT/bin/$1"; shift
         afl-fuzz -i "$OUT/corpus" -o "$OUT/afl" -V "$BUDGET" -m none -t 2000+ \
-          ${DICT:+-x "$DICT"} -- "$OUT/bin/fuzz_target" @@ > "$OUT/logs/afl.log" 2>&1 || true
+          ${DICT:+-x "$DICT"} -- "$bin" "$@" > "$OUT/logs/afl.log" 2>&1 || true
         find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true ;;
       libfuzzer)
         "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout=25 -max_len=1048576 \
