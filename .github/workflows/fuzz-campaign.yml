@@ -106,7 +106,7 @@ jobs:
           mkdir -p "$OUT/corpus"
           if git -C campaign fetch -q --depth 1 origin corpus 2>/dev/null; then
             if git -C campaign show FETCH_HEAD:corpus/$TARGET.zip > /tmp/carried.zip 2>/dev/null && [ -s /tmp/carried.zip ]; then
-              unzip -qo /tmp/carried.zip -d "$OUT/corpus"
+              unzip -qo -j /tmp/carried.zip -d "$OUT/corpus"
               echo "::notice::carried corpus restored: $(ls "$OUT/corpus" | wc -l) files from the corpus branch"
             else
               echo "::notice::no carried corpus for $TARGET on the corpus branch"
@@ -149,7 +149,8 @@ jobs:
             if [ -n "$expected" ]; then
               git --work-tree=. checkout "$expected" -- corpus 2>/dev/null || true
             fi
-            ( cd "$OUT/corpus" && tr '\n' '\0' < /tmp/carry.txt | xargs -0 zip -q -9 "/tmp/cb/corpus/$TARGET.zip" -- ) || true
+            sed 's#.*/##' /tmp/carry.txt > /tmp/carry_names.txt
+            ( cd "$OUT/corpus" && tr '\n' '\0' < /tmp/carry_names.txt | xargs -0 zip -q -9 "/tmp/cb/corpus/$TARGET.zip" -- ) || true
             if [ ! -s "corpus/$TARGET.zip" ]; then echo "::error::corpus zip was not written"; exit 0; fi
             git checkout -q --orphan squashed 2>/dev/null || git checkout -q squashed
             git add -A
