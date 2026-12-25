@@ -14,19 +14,18 @@ RUN set -eux; \
       gdb strace ltrace binutils file; \
     rm -rf /var/lib/apt/lists/*
 
-# Layer 2: the offensive toolchain. If apt cannot resolve one of these it prints
-# a per-package candidate report and fails, so the layer names the missing tool
-# instead of dying with a bare exit 100.
+# Layer 2: the offensive toolchain, one package at a time. The first package apt
+# cannot resolve prints FAILED_PACKAGE=<name> into the build error, which is the
+# text that reaches the annotations - so a missing tool names itself.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends \
-      nmap masscan ffuf gobuster sqlmap nikto seclists exploitdb \
-      radare2 rizin honggfuzz afl++ \
-    || { echo "=== apt could not install the offensive set; per-package status ==="; \
-         for p in nmap masscan ffuf gobuster sqlmap nikto seclists exploitdb radare2 rizin honggfuzz afl++ nuclei; do \
-           printf '%s -> ' "$p"; apt-cache policy "$p" 2>/dev/null | sed -n '2p;3p' | tr '\n' ' '; echo; \
-         done; \
-         exit 1; }; \
+    for p in nmap masscan ffuf gobuster sqlmap nikto seclists exploitdb radare2 rizin honggfuzz; do \
+      apt-get install -y --no-install-recommends "$p" \
+        || { echo "FAILED_PACKAGE=$p"; apt-cache policy "$p" || true; exit 1; }; \
+    done; \
+    apt-get install -y --no-install-recommends afl++ \
+      || { echo "FAILED_PACKAGE=afl++ trying afl"; apt-get install -y --no-install-recommends afl \
+           || { echo "FAILED_PACKAGE=afl"; exit 1; }; }; \
     rm -rf /var/lib/apt/lists/*
 
 # Layer 3: nuclei from its own release, so the image does not depend on Kali
