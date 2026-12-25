@@ -251,19 +251,26 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push the attack box image
-        uses: docker/build-push-action@v6
-        with:
-          context: campaign/deploy/attackbox
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/attackbox:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/attackbox:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+        run: |
+          set -euo pipefail
+          IMG="ghcr.io/${GITHUB_REPOSITORY_OWNER}/attackbox"
+          docker buildx create --use --name campaign-builder >/dev/null 2>&1 || true
+          # Plain buildx with --progress=plain so the container's own output lands
+          # in the step log and can be turned into annotations. The build-push
+          # action quotes the command back and hides the reason it failed.
+          docker buildx build --progress=plain \
+            --tag "$IMG:${GITHUB_SHA}" --tag "$IMG:latest" --push \
+            campaign/deploy/attackbox 2>&1 | tee /tmp/docker-build.log
 
       - name: Annotate the failure
         if: failure()
-        run: echo "::error::attack box image build or push failed - see the buildx step"
+        run: |
+          if [ -s /tmp/docker-build.log ]; then
+            grep -iE 'error|failed|unable|not found|E: |no such' /tmp/docker-build.log \
+              | tail -n 12 | sed 's/^/::error::/' || true
+          else
+            echo "::error::attack box build failed before producing a log"
+          fi
 
       - name: Print every tool version into the summary
         run: |
