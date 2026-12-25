@@ -172,7 +172,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 CXX
   echo "::notice::libheif stage=configure done"
   echo "::notice::libheif stage=build done"
-  clang++ -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer -Ilibheif -Ibuild-fuzz/libheif \
+  # libheif keeps its public headers in libheif/api/libheif, not libheif/.
+  clang++ -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer -Ilibheif/api -Ibuild-fuzz/libheif \
     -o "$OUT/bin/fuzz_target" "$OUT/heif_fuzzer.cc" build-fuzz/libheif/libheif.a 2> "$OUT/logs/harness.log" \
     || { echo "::error::libheif harness link failed"; tail -n 20 "$OUT/logs/harness.log" | sed 's/^/::error::/'; exit 1; }
   echo "::notice::libheif stage=harness done"
