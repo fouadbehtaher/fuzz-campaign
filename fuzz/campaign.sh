@@ -283,6 +283,125 @@ cff2="CFF2"
 vorg="VORG"
 vdmx="VDMX"
 SF_EOF
+  cat > "$OUT/assets/ljpeg_fuzz.c" <<'LJ_EOF'
+
+#include <stdint.h>
+#include <stddef.h>
+#include <setjmp.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <jpeglib.h>
+
+struct my_err { struct jpeg_error_mgr pub; jmp_buf jb; };
+
+static void on_error(j_common_ptr c) {
+  struct my_err *e = (struct my_err *)c->err;
+  longjmp(e->jb, 1);
+}
+static void on_msg(j_common_ptr c, int level) { (void)c; (void)level; }
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+  struct jpeg_decompress_struct cinfo;
+  struct my_err jerr;
+  unsigned char *buf = NULL;
+  size_t row;
+  if (size < 2 || size > (1u << 22)) return 0;
+  cinfo.err = jpeg_std_error(&jerr.pub);
+  jerr.pub.error_exit = on_error;
+  jerr.pub.emit_message = on_msg;
+  jerr.pub.output_message = on_msg;
+  if (setjmp(jerr.jb)) {
+    jpeg_destroy_decompress(&cinfo);
+    free(buf);
+    return 0;
+  }
+  jpeg_create_decompress(&cinfo);
+  jpeg_mem_src(&cinfo, (unsigned char *)data, (unsigned long)size);
+  (void)jpeg_read_header(&cinfo, TRUE);
+  cinfo.out_color_space = JCS_RGB;
+  (void)jpeg_start_decompress(&cinfo);
+  row = (size_t)cinfo.output_width * (size_t)cinfo.output_components;
+  if (row == 0 || row > (1u << 22)) {
+    jpeg_destroy_decompress(&cinfo);
+    return 0;
+  }
+  buf = (unsigned char *)malloc(row);
+  if (buf) {
+    while (cinfo.output_scanline < cinfo.output_height) {
+      JSAMPROW p = buf;
+      if (jpeg_read_scanlines(&cinfo, &p, 1) == 0) break;
+    }
+  }
+  (void)jpeg_finish_decompress(&cinfo);
+  jpeg_destroy_decompress(&cinfo);
+  free(buf);
+  return 0;
+}
+LJ_EOF
+  cat > "$OUT/assets/zlib_fuzz.c" <<'ZL_EOF'
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdlib.h>
+#include <zlib.h>
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+  if (size < 2 || size > (1u << 20)) return 0;
+  uLongf out_len = 1u << 20;
+  unsigned char *out = (unsigned char *)malloc(out_len);
+  if (!out) return 0;
+  (void)uncompress(out, &out_len, data, (uLong)size);
+  z_stream s;
+  memset(&s, 0, sizeof s);
+  if (inflateInit2(&s, -15) == Z_OK) {
+    unsigned char sink[8192];
+    int rc, guard = 0;
+    s.next_in = (Bytef *)data;
+    s.avail_in = (uInt)size;
+    do {
+      s.next_out = sink;
+      s.avail_out = (uInt)sizeof sink;
+      rc = inflate(&s, Z_NO_FLUSH);
+    } while (rc == Z_OK && ++guard < 4096);
+    inflateEnd(&s);
+  }
+  free(out);
+  return 0;
+}
+ZL_EOF
+  cat > "$OUT/assets/gif_fuzz.c" <<'GF_EOF'
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdlib.h>
+#include <gif_lib.h>
+
+typedef struct { const uint8_t *p; size_t n; size_t off; } memsrc;
+
+static int read_mem(GifFileType *g, GifByteType *buf, int len) {
+  memsrc *m = (memsrc *)g->UserData;
+  size_t k;
+  if (!m || m->off >= m->n) return 0;
+  k = m->n - m->off;
+  if ((size_t)len < k) k = (size_t)len;
+  memcpy(buf, m->p + m->off, k);
+  m->off += k;
+  return (int)k;
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+  memsrc m;
+  int err = 0;
+  GifFileType *g;
+  if (size < 6 || size > (1u << 20)) return 0;
+  m.p = data; m.n = size; m.off = 0;
+  g = DGifOpen(&m, read_mem, &err);
+  if (!g) return 0;
+  (void)DGifSlurp(g);
+  DGifCloseFile(g, &err);
+  return 0;
+}
+GF_EOF
 }
 
 fetch_pinned() {
@@ -296,6 +415,64 @@ fetch_pinned() {
     git checkout -q "$sha" 2>/dev/null || { echo "::error::cannot check out pinned $dir at $sha"; exit 1; }
     cd - >/dev/null
   fi
+}
+
+libjpeg_turbo_build() {
+  cd "$WORK"
+  fetch_pinned libjpeg_turbo https://github.com/libjpeg-turbo/libjpeg-turbo.git 1c00544ba99ec151c3f4aa3c93c099f9079950cc
+  cd libjpeg_turbo
+  echo "::notice::libjpeg-turbo pinned at $(git rev-parse --short HEAD)"
+  export CC=clang CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer-no-link"
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_SHARED=OFF -DENABLE_STATIC=ON \
+    -DWITH_TURBOJPEG=OFF -DWITH_JAVA=OFF -DWITH_SIMD=OFF -DWITH_12BIT=OFF \
+    -DCMAKE_C_FLAGS="$CFLAGS" > "$OUT/logs/cmake.log" 2>&1 \
+    || { echo "::error::libjpeg-turbo configure failed: $(tail -n 3 "$OUT/logs/cmake.log" | tr '\n' ' ' | head -c 250)"; exit 1; }
+  cmake --build build -j"$(nproc)" --target jpeg-static > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::libjpeg-turbo build failed: $(grep -m1 -o 'error:.*' "$OUT/logs/build.log" | head -c 200)"; exit 1; }
+  lib=$(find build -name 'libjpeg*.a' 2>/dev/null | head -1 || true)
+  [ -n "${lib:-}" ] || { echo "::error::libjpeg-turbo produced no static archive"; exit 1; }
+  emit_assets
+  clang -O1 -g -fsanitize=address,fuzzer -fno-omit-frame-pointer -I. -Ibuild \
+    "$OUT/assets/ljpeg_fuzz.c" -o "$OUT/bin/fuzz_target" "$lib" 2> "$OUT/logs/harness.log" \
+    || { echo "::error::libjpeg-turbo harness failed: $(head -3 "$OUT/logs/harness.log" | tr '\n' ' ' | head -c 300)"; exit 1; }
+  echo libfuzzer > "$OUT/engine"
+}
+
+zlib_build() {
+  cd "$WORK"
+  fetch_pinned zlib https://github.com/madler/zlib.git 99623ef7097352da7993ba614161fd6a311e046e
+  cd zlib
+  echo "::notice::zlib pinned at $(git rev-parse --short HEAD)"
+  export CC=clang CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer-no-link"
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_C_FLAGS="$CFLAGS" > "$OUT/logs/cmake.log" 2>&1 \
+    || { echo "::error::zlib configure failed: $(tail -n 3 "$OUT/logs/cmake.log" | tr '\n' ' ' | head -c 250)"; exit 1; }
+  cmake --build build -j"$(nproc)" --target zlibstatic > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::zlib build failed: $(grep -m1 -o 'error:.*' "$OUT/logs/build.log" | head -c 200)"; exit 1; }
+  lib=$(find build -name 'libz*.a' 2>/dev/null | head -1 || true)
+  [ -n "${lib:-}" ] || { echo "::error::zlib produced no static archive"; exit 1; }
+  emit_assets
+  clang -O1 -g -fsanitize=address,fuzzer -fno-omit-frame-pointer -I. -Ibuild \
+    "$OUT/assets/zlib_fuzz.c" -o "$OUT/bin/fuzz_target" "$lib" 2> "$OUT/logs/harness.log" \
+    || { echo "::error::zlib harness failed: $(head -3 "$OUT/logs/harness.log" | tr '\n' ' ' | head -c 300)"; exit 1; }
+  echo libfuzzer > "$OUT/engine"
+}
+
+libgif_build() {
+  cd "$WORK"
+  fetch_pinned libgif https://git.code.sf.net/p/giflib/code 98ec5f7e079d52271ce2379def15f68c10d7a695
+  cd libgif
+  echo "::notice::libgif pinned at $(git rev-parse --short HEAD)"
+  export CC=clang CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer-no-link"
+  clang $CFLAGS -I. -c dgif_lib.c gifalloc.c gif_font.c gif_hash.c gif_err.c openbsd-reallocarray.c \
+    > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::libgif build failed: $(grep -m1 -o 'error:.*' "$OUT/logs/build.log" | head -c 200)"; exit 1; }
+  ar rcs libgif.a dgif_lib.o gifalloc.o gif_font.o gif_hash.o gif_err.o openbsd-reallocarray.o
+  emit_assets
+  clang -O1 -g -fsanitize=address,fuzzer -fno-omit-frame-pointer -I. \
+    "$OUT/assets/gif_fuzz.c" -o "$OUT/bin/fuzz_target" libgif.a 2> "$OUT/logs/harness.log" \
+    || { echo "::error::libgif harness failed: $(head -3 "$OUT/logs/harness.log" | tr '\n' ' ' | head -c 300)"; exit 1; }
+  echo libfuzzer > "$OUT/engine"
 }
 
 poppler_build() {
@@ -440,6 +617,9 @@ case "$MODE" in
       libtiff_pixarlog) libtiff_pixarlog_build ;;
       libheif_box) libheif_box_build ;;
       poppler) poppler_build ;;
+      libjpeg_turbo) libjpeg_turbo_build ;;
+      zlib) zlib_build ;;
+      libgif) libgif_build ;;
       libarchive) libarchive_build ;;
       freetype) freetype_build ;;
       *) echo "unknown target $TARGET"; exit 1 ;;
@@ -447,6 +627,37 @@ case "$MODE" in
     ;;
   seed)
     case "$TARGET" in
+      libjpeg_turbo)
+        cd "$WORK/libjpeg_turbo"
+        n=0
+        for f in $(find . -name '*.jpg' -size -512k 2>/dev/null | head -100 || true); do
+          cp "$f" "$OUT/corpus/jpg-$(basename "$f")" 2>/dev/null && n=$((n+1)) || true
+        done
+        echo "::notice::libjpeg-turbo seeds written: $n"
+        ;;
+      zlib)
+        python3 - "$OUT/corpus" <<'PY'
+import os, sys, zlib
+out = sys.argv[1]
+samples = [b"", b"a", b"hello world" * 40, bytes(range(256)) * 8,
+           b"the quick brown fox jumps over the lazy dog " * 20,
+           b"\x00" * 4096, b"<xml>" + b"<item attr='v'>text</item>" * 50 + b"</xml>"]
+for i, s in enumerate(samples):
+    open(os.path.join(out, "seed-%02d.z" % i), "wb").write(zlib.compress(s, 9))
+    co = zlib.compressobj(9, zlib.DEFLATED, -15)
+    raw = co.compress(s) + co.flush()
+    open(os.path.join(out, "seed-%02d.raw" % i), "wb").write(raw)
+print("::notice::zlib seeds written: %d" % (2 * len(samples)))
+PY
+        ;;
+      libgif)
+        cd "$WORK/libgif"
+        n=0
+        for f in $(find . -name '*.gif' -size -512k 2>/dev/null | head -100 || true); do
+          cp "$f" "$OUT/corpus/gif-$(basename "$f")" 2>/dev/null && n=$((n+1)) || true
+        done
+        echo "::notice::libgif seeds written: $n"
+        ;;
       poppler)
         cd "$WORK"
         if [ ! -d poppler-test ]; then
