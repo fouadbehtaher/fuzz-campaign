@@ -79,7 +79,9 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang llvm lld cmake ninja-build autoconf automake libtool \
-            pkg-config zlib1g-dev libjpeg-dev libpng-dev libwebp-dev libssl-dev xxd
+            pkg-config zlib1g-dev libjpeg-dev libpng-dev libwebp-dev liblerc-dev \
+            libssl-dev libde265-dev libx265-dev libaom-dev libarchive-dev \
+            libfreetype6-dev libopenjp2-7-dev xxd
           clang --version | head -1
 
       - name: Build AFL++
