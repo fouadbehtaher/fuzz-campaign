@@ -78,7 +78,10 @@ libtiff_tiffcrop_build() {
     -DBUILD_SHARED_LIBS=OFF -Dtiff-tools=ON -Dtiff-tests=OFF > "$OUT/logs/cmake.log" 2>&1
   cmake --build build -j"$(nproc)" > "$OUT/logs/build.log" 2>&1
   cp build/tools/tiffcrop "$OUT/bin/tiffcrop"
-  printf '#!/bin/sh\no=$(mktemp)\nexec "$(dirname "$0")/tiffcrop" -E "$1" "$o"\n' > "$OUT/bin/fuzz_target"
+  # tiffcrop takes source then output. The old wrapper passed -E before the
+  # input, so the tool took the input as the option value and never opened the
+  # fuzzed file - eight instrumented edges, which is argument parsing only.
+  printf '#!/bin/sh\no=$(mktemp)\nexec "$(dirname "$0")/tiffcrop" "$1" "$o"\n' > "$OUT/bin/fuzz_target"
   chmod +x "$OUT/bin/fuzz_target"; echo afl > "$OUT/engine"
 }
 
