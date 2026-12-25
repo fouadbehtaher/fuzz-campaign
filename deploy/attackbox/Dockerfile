@@ -34,7 +34,7 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends libunwind-dev libbfd-dev libcapstone-dev binutils-dev checksec; \
     git clone --depth 1 --branch 2.6 https://github.com/google/honggfuzz /tmp/honggfuzz; \
-    cd /tmp/honggfuzz && make -j"$(nproc)" CFLAGS="-O2 -Wno-error" && make install PREFIX=/usr/local; \
+    cd /tmp/honggfuzz && make -j"$(nproc)" CC="gcc -Wno-error" && make install PREFIX=/usr/local; \
     cd / && rm -rf /tmp/honggfuzz; \
     rm -rf /var/lib/apt/lists/*
 
@@ -55,7 +55,11 @@ RUN pip3 install --no-cache-dir --break-system-packages \
 
 # Anchore grype and Aqua trivy from their release binaries, pinned by version.
 RUN set -eux; \
-    GV=0.104.0; TV=0.66.0; \
+    GV=$(curl -fsSL https://api.github.com/repos/anchore/grype/releases/latest \
+         | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1); \
+    TV=$(curl -fsSL https://api.github.com/repos/aquasecurity/trivy/releases/latest \
+         | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1); \
+    echo "grype $GV trivy $TV"; \
     curl -fsSL "https://github.com/anchore/grype/releases/download/v${GV}/grype_${GV}_linux_amd64.tar.gz" \
       | tar -xz -C /usr/local/bin grype; \
     curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TV}/trivy_${TV}_Linux-64bit.tar.gz" \
