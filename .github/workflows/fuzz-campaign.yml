@@ -125,6 +125,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Publish the numbers as annotations
+        if: always()
+        run: |
+          if [ -s out/summary.json ]; then
+            python3 -c 'import json;d=json.load(open("out/summary.json"));print("::notice::numbers target=%s engine=%s execs=%s coverage=%s crashes=%s status=%s" % (d.get("target"),d.get("engine"),d.get("execs"),d.get("coverage"),d.get("crashes"),d.get("status")))'
+          else
+            echo "::notice::numbers target=$TARGET missing: no out/summary.json"
+          fi
+
       - name: Upload logs and summary (always)
         if: always()
         uses: actions/upload-artifact@v4
