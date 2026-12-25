@@ -19,13 +19,23 @@ RUN set -eux; \
 # text that reaches the annotations - so a missing tool names itself.
 RUN set -eux; \
     apt-get update; \
-    for p in nmap masscan ffuf gobuster sqlmap nikto seclists exploitdb radare2 rizin honggfuzz; do \
+    for p in nmap masscan ffuf gobuster sqlmap nikto seclists exploitdb radare2 rizin; do \
       apt-get install -y --no-install-recommends "$p" \
         || { echo "FAILED_PACKAGE=$p"; apt-cache policy "$p" || true; exit 1; }; \
     done; \
     apt-get install -y --no-install-recommends afl++ \
       || { echo "FAILED_PACKAGE=afl++ trying afl"; apt-get install -y --no-install-recommends afl \
            || { echo "FAILED_PACKAGE=afl"; exit 1; }; }; \
+    rm -rf /var/lib/apt/lists/*
+
+# honggfuzz is not packaged in Kali rolling (E: Unable to locate package
+# honggfuzz), so it is built from its own release tag.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends libunwind-dev libbfd-dev libcapstone-dev binutils-dev; \
+    git clone --depth 1 --branch 2.6 https://github.com/google/honggfuzz /tmp/honggfuzz; \
+    cd /tmp/honggfuzz && make -j"$(nproc)" && make install PREFIX=/usr/local; \
+    cd / && rm -rf /tmp/honggfuzz; \
     rm -rf /var/lib/apt/lists/*
 
 # Layer 3: nuclei from its own release, so the image does not depend on Kali
