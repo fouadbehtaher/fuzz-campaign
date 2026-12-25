@@ -226,8 +226,7 @@ PY
     ;;
   summarise)
     echo "summarise: TARGET=$TARGET WORK=$WORK OUT=$OUT"
-    ls -la "$OUT" 2>&1 | head -20
-    ls -la "$OUT/afl" 2>&1 | head -10
+    { ls -la "$OUT"; ls -la "$OUT/afl"; } 2>&1 | head -30 || true
     engine=$(cat "$OUT/engine" 2>/dev/null || echo unknown)
     execs=0; cov=null; unit="edges"
     case "$engine" in
