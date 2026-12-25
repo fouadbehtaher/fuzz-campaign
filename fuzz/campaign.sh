@@ -26,14 +26,17 @@ djvulibre_build() {
 
 jbig2dec_build() {
   cd "$WORK"
-  [ -d jbig2dec ] || git clone --depth 1 --branch 0.20 https://github.com/ArtifexSoftware/jbig2dec.git
-  cd jbig2dec
+  if [ ! -d jbig2dec-0.20 ]; then
+    curl -fsSL -o jbig2dec.tar.gz \
+      "https://github.com/ArtifexSoftware/jbig2dec/releases/download/0.20/jbig2dec-0.20.tar.gz"
+    tar xzf jbig2dec.tar.gz
+  fi
+  cd jbig2dec-0.20
   export CC=clang CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer-no-link"
   if [ ! -f Makefile ]; then
-    ./autogen.sh > "$OUT/logs/autogen.log" 2>&1 || true
-    ./configure --disable-shared > "$OUT/logs/configure.log" 2>&1
+    ./configure --disable-shared > "$OUT/logs/configure.log" 2>&1 || { cat "$OUT/logs/configure.log"; exit 1; }
   fi
-  make -j"$(nproc)" > "$OUT/logs/build.log" 2>&1
+  make -j"$(nproc)" > "$OUT/logs/build.log" 2>&1 || { cat "$OUT/logs/build.log"; exit 1; }
   cat > "$OUT/jbig2_fuzzer.c" <<'C'
 #include <stdint.h>
 #include <stddef.h>
@@ -79,8 +82,8 @@ libtiff_pixarlog_build() {
   export CC=clang CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer-no-link"
   cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_C_FLAGS="$CFLAGS" -DBUILD_SHARED_LIBS=OFF \
-    -Dtiff-tools=OFF -Dtiff-tests=OFF > "$OUT/logs/cmake.log" 2>&1
-  cmake --build build-fuzz -j"$(nproc)" > "$OUT/logs/build.log" 2>&1
+    -Dtiff-tools=OFF -Dtiff-tests=OFF > "$OUT/logs/cmake.log" 2>&1 || { cat "$OUT/logs/cmake.log"; exit 1; }
+  cmake --build build-fuzz -j"$(nproc)" > "$OUT/logs/build.log" 2>&1 || { cat "$OUT/logs/build.log"; exit 1; }
   cat > "$OUT/tiff_fuzzer.c" <<'C'
 #include <stdint.h>
 #include <stddef.h>
@@ -227,8 +230,8 @@ PY
       afl)
         st=$(find "$OUT/afl" -name fuzzer_stats 2>/dev/null | head -1)
         if [ -n "$st" ]; then
-          execs=$(awk -F: '/^execs_done/{gsub(/ /,"",$2);print $2}' "$st")
-          cov=$(awk -F: '/^edges_found/{gsub(/ /,"",$2);print $2}' "$st")
+          execs=$(awk -F: '/^execs_done/{gsub(/ /,"",$2);print $2}' "$st" || echo 0)
+          cov=$(awk -F: '/^edges_found/{gsub(/ /,"",$2);print $2}' "$st" || echo null)
         fi ;;
       libfuzzer)
         log="$OUT/logs/libfuzzer.log"
@@ -237,7 +240,7 @@ PY
           cov=$(grep -oE 'cov: *[0-9]+' "$log" | tail -1 | grep -oE '[0-9]+' || echo null)
         fi ;;
     esac
-    python3 - "$OUT" "$TARGET" "$engine" "$execs" "$cov" "$unit" <<'PY' > "$OUT/summary.json"
+    python3 - "$OUT" "$TARGET" "$engine" "$execs" "$cov" "$unit" <<'PY' > "$OUT/summary.json" || true
 import hashlib, json, os, sys
 out, target, engine, execs, cov, unit = sys.argv[1:7]
 ids = []
@@ -257,6 +260,8 @@ print(json.dumps({
     "status": "ok",
 }, indent=1))
 PY
+    [ -s "$OUT/summary.json" ] || \
+      echo '{"target": "'"$TARGET"'", "status": "summary_failed", "execs": 0, "crashes": 0, "crash_ids": []}' > "$OUT/summary.json"
     cat "$OUT/summary.json"
     ;;
   encrypt)
