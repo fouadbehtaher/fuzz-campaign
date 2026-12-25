@@ -152,8 +152,10 @@ libheif_box_build() {
     -DWITH_AOM_ENCODER=OFF -DWITH_DAV1D=OFF -DWITH_RAV1E=OFF \
     -DWITH_JPEG_DECODER=OFF -DWITH_JPEG_ENCODER=OFF \
     -DWITH_EXAMPLES=OFF -DBUILD_TESTING=OFF \
-    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" > "$OUT/logs/cmake.log" 2>&1
-  cmake --build build-fuzz -j"$(nproc)" > "$OUT/logs/build.log" 2>&1
+    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" > "$OUT/logs/cmake.log" 2>&1 \
+    || { echo "::error::libheif configure failed"; tail -n 15 "$OUT/logs/cmake.log" | sed 's/^/::error::/'; exit 1; }
+  cmake --build build-fuzz -j"$(nproc)" > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::libheif build failed"; tail -n 15 "$OUT/logs/build.log" | sed 's/^/::error::/'; exit 1; }
   cat > "$OUT/heif_fuzzer.cc" <<'CXX'
 #include <cstdint>
 #include <cstddef>
