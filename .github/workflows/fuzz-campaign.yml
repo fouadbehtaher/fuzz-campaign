@@ -130,6 +130,15 @@ jobs:
         run: |
           if [ -s out/summary.json ]; then
             python3 -c 'import json;d=json.load(open("out/summary.json"));print("::notice::numbers target=%s engine=%s execs=%s coverage=%s crashes=%s status=%s" % (d.get("target"),d.get("engine"),d.get("execs"),d.get("coverage"),d.get("crashes"),d.get("status")))'
+            EXECS=$(python3 -c 'import json;print(json.load(open("out/summary.json")).get("execs") or 0)')
+            if [ "$EXECS" -eq 0 ]; then
+              echo "::error::target=$TARGET recorded zero executions, so this green is worthless. Last lines of the fuzzer log:"
+              for f in out/logs/afl.log out/logs/libfuzzer.log; do
+                [ -s "$f" ] || continue
+                echo "::error::==== $(basename "$f") ===="
+                tail -n 8 "$f" | sed 's/^/::error::/' || true
+              done
+            fi
           else
             echo "::notice::numbers target=$TARGET missing: no out/summary.json"
           fi
