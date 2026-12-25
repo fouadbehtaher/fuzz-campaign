@@ -334,13 +334,19 @@ libarchive_build() {
     -DENABLE_TEST=OFF -DENABLE_TAR=OFF -DENABLE_CPIO=OFF -DENABLE_CAT=OFF \
     -DENABLE_INSTALL=OFF -DCMAKE_C_FLAGS="$CFLAGS" > "$OUT/logs/cmake.log" 2>&1 \
     || { echo "::error::libarchive configure failed"; tail -n 15 "$OUT/logs/cmake.log" | sed 's/^/::error::/'; exit 1; }
-  cmake --build build -j"$(nproc)" --target archive_static > "$OUT/logs/build.log" 2>&1 \
-    || { echo "::error::libarchive build failed"; tail -n 15 "$OUT/logs/build.log" | sed 's/^/::error::/'; exit 1; }
+  cmake --build build -j"$(nproc)" > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::libarchive build failed: $(grep -m1 -o 'error:.*' "$OUT/logs/build.log" | head -c 200)"; exit 1; }
+  lib=$(find build -name 'libarchive*.a' 2>/dev/null | head -1 || true)
+  if [ -z "${lib:-}" ]; then
+    echo "::error::libarchive built nothing static; ENABLE_STATIC=ON did not produce an archive"
+    exit 1
+  fi
+  echo "::notice::libarchive static archive $lib"
   clang++ -O1 -g -fsanitize=address,fuzzer -fno-omit-frame-pointer \
     -Icontrib/oss-fuzz -Ilibarchive contrib/oss-fuzz/libarchive_fuzzer.cc \
-    -o "$OUT/bin/fuzz_target" build/libarchive.a -lz -lbz2 -llzma -lzstd -lz4 \
+    -o "$OUT/bin/fuzz_target" "$lib" -lz -lbz2 -llzma -lzstd -lz4 \
     2> "$OUT/logs/harness.log" \
-    || { echo "::error::libarchive harness link failed: $(grep -o 'undefined reference to [^ ]*' "$OUT/logs/harness.log" | head -2 | tr '\n' ' ') $(grep -m1 -o 'cannot find [^ ]*' "$OUT/logs/harness.log")"; exit 1; }
+    || { echo "::error::libarchive harness link failed: $(head -3 "$OUT/logs/harness.log" | tr '\n' ' ' | head -c 300)"; exit 1; }
   emit_assets; cp "$OUT/assets/archive.dict" "$OUT/dict"
   echo libfuzzer > "$OUT/engine"
 }
