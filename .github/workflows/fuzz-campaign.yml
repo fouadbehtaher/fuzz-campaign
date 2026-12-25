@@ -103,13 +103,16 @@ jobs:
       - name: Restore the carried corpus
         run: |
           set -euo pipefail
-          f="campaign/corpus/$TARGET.zip"
           mkdir -p "$OUT/corpus"
-          if [ -f "$f" ]; then
-            unzip -qo "$f" -d "$OUT/corpus"
-            echo "::notice::carried corpus restored: $(ls "$OUT/corpus" | wc -l) files from $(du -h "$f" | cut -f1)"
+          if git -C campaign fetch -q --depth 1 origin corpus 2>/dev/null; then
+            if git -C campaign show FETCH_HEAD:corpus/$TARGET.zip > /tmp/carried.zip 2>/dev/null && [ -s /tmp/carried.zip ]; then
+              unzip -qo /tmp/carried.zip -d "$OUT/corpus"
+              echo "::notice::carried corpus restored: $(ls "$OUT/corpus" | wc -l) files from the corpus branch"
+            else
+              echo "::notice::no carried corpus for $TARGET on the corpus branch"
+            fi
           else
-            echo "::notice::no carried corpus yet for $TARGET"
+            echo "::notice::no corpus branch yet"
           fi
 
       - name: Seed corpus
@@ -123,34 +126,41 @@ jobs:
 
       - name: Carry the corpus forward
         if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           n=$(ls "$OUT/corpus" 2>/dev/null | wc -l)
           echo "::notice::corpus files at save: $n"
           if [ "$n" -eq 0 ]; then echo "::notice::nothing to carry"; exit 0; fi
-          mkdir -p campaign/corpus
-          # keep the archive bounded: small inputs only, capped count
           find "$OUT/corpus" -maxdepth 1 -type f -size -512k 2>/dev/null | head -1500 > /tmp/carry.txt || true
           m=$(wc -l < /tmp/carry.txt)
           if [ "$m" -eq 0 ]; then echo "::notice::nothing small enough to carry"; exit 0; fi
-          rm -f "campaign/corpus/$TARGET.zip"
-          ( cd "$OUT/corpus" && tr '\n' '\0' < /tmp/carry.txt | xargs -0 zip -q -9 "$GITHUB_WORKSPACE/campaign/corpus/$TARGET.zip" -- ) || true
-          cd "$GITHUB_WORKSPACE/campaign"
+          url="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          rm -rf /tmp/cb && mkdir -p /tmp/cb && cd /tmp/cb
+          git init -q .
           git config user.name "fuzz-campaign"
           git config user.email "fuzz-campaign@users.noreply.github.com"
-          git add "corpus/$TARGET.zip"
-          if git diff --cached --quiet; then echo "::notice::corpus unchanged"; exit 0; fi
-          git commit -q -m "corpus: $TARGET ($m inputs) [skip ci]"
+          git remote add origin "$url"
           for i in 1 2 3 4 5 6 7 8 9 10; do
-            git fetch -q origin main || true
-            git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true
-            if git push -q origin HEAD:main; then
-              echo "::notice::corpus committed: $m inputs, $(du -h "corpus/$TARGET.zip" | cut -f1)"
+            git fetch -q origin corpus 2>/dev/null || true
+            expected=$(git rev-parse -q --verify FETCH_HEAD || true)
+            rm -rf corpus && mkdir -p corpus
+            if [ -n "$expected" ]; then
+              git --work-tree=. checkout "$expected" -- corpus 2>/dev/null || true
+            fi
+            ( cd "$OUT/corpus" && tr '\n' '\0' < /tmp/carry.txt | xargs -0 zip -q -9 "/tmp/cb/corpus/$TARGET.zip" -- ) || true
+            if [ ! -s "corpus/$TARGET.zip" ]; then echo "::error::corpus zip was not written"; exit 0; fi
+            git checkout -q --orphan squashed 2>/dev/null || git checkout -q squashed
+            git add -A
+            git commit -q -m "corpus snapshot: $TARGET ($m inputs)" || true
+            if git push -q --force-with-lease=refs/heads/corpus:"$expected" origin HEAD:refs/heads/corpus; then
+              echo "::notice::corpus branch updated for $TARGET: $m inputs, $(du -h "corpus/$TARGET.zip" | cut -f1)"
               exit 0
             fi
-            sleep $((i*6))
+            sleep $((i*4))
           done
-          echo "::error::could not push the corpus for $TARGET after 10 attempts; the next run starts from the previous corpus"
+          echo "::error::could not update the corpus branch for $TARGET after 10 attempts"
           exit 0
 
       - name: Summarise (numbers only)
