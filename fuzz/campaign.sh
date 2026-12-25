@@ -51,7 +51,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     return 0;
 }
 C
-  lib=$(ls .libs/libjbig2dec.a libjbig2dec.a 2>/dev/null | head -1)
+  lib=$(ls .libs/libjbig2dec.a libjbig2dec.a 2>/dev/null | head -1 || true)
+  if [ -z "${lib:-}" ]; then
+    echo "::error::jbig2dec produced no static library; make did not finish. See out/logs/build.log."
+    exit 1
+  fi
   clang -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer -I. \
     -o "$OUT/bin/fuzz_target" "$OUT/jbig2_fuzzer.c" "$lib" 2> "$OUT/logs/harness.log"
   echo libfuzzer > "$OUT/engine"
@@ -218,6 +222,7 @@ PY
     case "$engine" in
       afl)
         rm -rf "$OUT/gate"; mkdir -p "$OUT/gate"
+        export AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_NO_UI=1 AFL_NO_AFFINITY=1
         timeout 60 afl-fuzz -i "$OUT/corpus" -o "$OUT/gate" -V 15 -m none -t 2000+ \
           -- "$OUT/bin/fuzz_target" @@ > "$OUT/logs/gate.log" 2>&1 || true
         st=$(find "$OUT/gate" -name fuzzer_stats 2>/dev/null | head -1 || true)
@@ -227,6 +232,10 @@ PY
         fi
         edges=${edges:-0}
         echo "gate: target=$TARGET engine=$engine edges_found=$edges minimum=$min_edges"
+        if [ ! -s "${st:-}" ]; then
+          echo "::error::gate: afl-fuzz produced no fuzzer_stats for $TARGET, so the edge count is not a measurement. Last lines of gate.log:"
+          tail -n 15 "$OUT/logs/gate.log" 2>/dev/null | sed 's/^/::error::/' || true
+        fi
         if [ "$edges" -lt "$min_edges" ]; then
           echo "::error::$TARGET found only $edges edges in a 15s dry run (minimum $min_edges). The CLI invocation is probably wrong, so the budget was not spent. See out/logs/gate.log."
           rm -rf "$OUT/gate"
@@ -244,6 +253,7 @@ PY
     engine=$(cat "$OUT/engine")
     case "$engine" in
       afl)
+        export AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_NO_UI=1 AFL_NO_AFFINITY=1
         afl-fuzz -i "$OUT/corpus" -o "$OUT/afl" -V "$BUDGET" -m none -t 2000+ \
           ${DICT:+-x "$DICT"} -- "$OUT/bin/fuzz_target" @@ > "$OUT/logs/afl.log" 2>&1 || true
         find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true ;;
