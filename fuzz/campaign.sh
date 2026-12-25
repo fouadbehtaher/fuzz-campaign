@@ -217,31 +217,31 @@ PY
   gate)
     # A CLI target that parses its own arguments instead of the file shows a
     # handful of edges. Catch that before the budget is spent, not after.
+    # afl-showmap on real seeds is deterministic and needs no fuzzing session,
+    # so it cannot hang waiting for a forkserver that never comes up.
     engine=$(cat "$OUT/engine" 2>/dev/null || echo unknown)
     min_edges="${GATE_MIN_EDGES:-50}"
     case "$engine" in
       afl)
-        rm -rf "$OUT/gate"; mkdir -p "$OUT/gate"
-        export AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_NO_UI=1 AFL_NO_AFFINITY=1
-        timeout 60 afl-fuzz -i "$OUT/corpus" -o "$OUT/gate" -V 15 -m none -t 2000+ \
-          -- "$OUT/bin/fuzz_target" @@ > "$OUT/logs/gate.log" 2>&1 || true
-        st=$(find "$OUT/gate" -name fuzzer_stats 2>/dev/null | head -1 || true)
-        edges=0
-        if [ -n "${st:-}" ]; then
-          edges=$(awk -F: '/^edges_found/{gsub(/ /,"",$2);print $2}' "$st" 2>/dev/null || echo 0)
-        fi
-        edges=${edges:-0}
-        echo "gate: target=$TARGET engine=$engine edges_found=$edges minimum=$min_edges"
-        if [ ! -s "${st:-}" ]; then
-          echo "::error::gate: afl-fuzz produced no fuzzer_stats for $TARGET, so the edge count is not a measurement. Last lines of gate.log:"
-          tail -n 15 "$OUT/logs/gate.log" 2>/dev/null | sed 's/^/::error::/' || true
-        fi
-        if [ "$edges" -lt "$min_edges" ]; then
-          echo "::error::$TARGET found only $edges edges in a 15s dry run (minimum $min_edges). The CLI invocation is probably wrong, so the budget was not spent. See out/logs/gate.log."
-          rm -rf "$OUT/gate"
+        map="$OUT/gate.map"; : > "$map"
+        seeds=$(find "$OUT/corpus" -type f | head -5 || true)
+        if [ -z "$seeds" ]; then
+          echo "::error::$TARGET has an empty corpus, so the gate cannot measure anything and the run would be worthless."
           exit 3
         fi
-        rm -rf "$OUT/gate" ;;
+        total=0; n=0
+        for f in $seeds; do
+          timeout 25 afl-showmap -q -m none -t 2000 -o "$map.one" -- "$OUT/bin/fuzz_target" "$f" >/dev/null 2>&1 || true
+          c=$(wc -l < "$map.one" 2>/dev/null || echo 0)
+          total=$((total + c)); n=$((n + 1))
+        done
+        edges=$(( total / n ))
+        echo "gate: target=$TARGET engine=$engine seeds_measured=$n avg_edges=$edges minimum=$min_edges"
+        if [ "$edges" -lt "$min_edges" ]; then
+          echo "::error::$TARGET reached only $edges instrumented edges per seed across $n seeds (minimum $min_edges). The CLI invocation is probably wrong, so the budget was not spent."
+          exit 3
+        fi
+        rm -f "$map" "$map.one" ;;
       libfuzzer)
         echo "gate: target=$TARGET engine=libfuzzer, harness calls the library directly - no CLI argument gate" ;;
       *)
