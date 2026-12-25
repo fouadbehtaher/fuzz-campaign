@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # All campaign logic in one file so the repository stays small and reviewable.
-# Usage: campaign.sh <build|seed|gate|fuzz|summarise|encrypt> <target> <work> <out> [budget]
+# Usage: campaign.sh <build|seed|gate|fuzz|summarise|annotate-crashes|encrypt> <target> <work> <out> [budget]
 set -euo pipefail
 trap 'echo "::error::campaign.sh failed at line $LINENO: $BASH_COMMAND"' ERR
 MODE="$1"; TARGET="$2"; WORK="$3"; OUT="$4"; BUDGET="${5:-0}"
@@ -277,7 +277,8 @@ PY
           ${DICT:+-x "$DICT"} -- "$bin" "$@" > "$OUT/logs/afl.log" 2>&1 || true
         find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true ;;
       libfuzzer)
-        "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout=25 -max_len=1048576 \
+        export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1"
+        "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout=25 -max_len=1048576 -rss_limit_mb=8192 \
           -rss_limit_mb=4096 -artifact_prefix="$OUT/crashes/" ${DICT:+-dict="$DICT"} \
           -print_final_stats=1 > "$OUT/logs/libfuzzer.log" 2>&1 || true ;;
     esac
@@ -325,6 +326,28 @@ PY
     [ -s "$OUT/summary.json" ] || \
       echo '{"target": "'"$TARGET"'", "status": "summary_failed", "execs": 0, "crashes": 0, "crash_ids": []}' > "$OUT/summary.json"
     cat "$OUT/summary.json"
+    ;;
+  annotate-crashes)
+    # Publish the top frames of a crash only when the first frame that names a
+    # source file is inside the target tree. A frame in the harness or in libc
+    # is noise, and a function name from the target library is safe to show.
+    n=0
+    for f in "$OUT"/crashes/*; do
+      [ -f "$f" ] || continue
+      n=$((n + 1))
+      [ "$n" -gt 3 ] && break
+      out=$(ASAN_OPTIONS=abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1 \
+            timeout 30 "$OUT/bin/fuzz_target" "$f" 2>&1 || true)
+      frames=$(printf '%s\n' "$out" | grep -E '^ +#[0-9]+ ' | head -6 || true)
+      first=$(printf '%s\n' "$frames" | grep -oE '/[^ ]+\.(c|cpp|cc):[0-9]+' | head -1 || true)
+      case "${first:-}" in
+        "$WORK"/*)
+          echo "::error::crash in $TARGET first library frame $first"
+          printf '%s\n' "$frames" | sed 's/^/::error::/' || true ;;
+        *)
+          echo "::notice::crash in $TARGET not published: first source frame is ${first:-none} (not inside the target)" ;;
+      esac
+    done
     ;;
   encrypt)
     n=$(find "$OUT/crashes" -type f | wc -l)
