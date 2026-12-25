@@ -342,9 +342,16 @@ libarchive_build() {
     exit 1
   fi
   echo "::notice::libarchive static archive $lib"
+  libs=""
+  for l in z bz2 lzma zstd lz4; do
+    for d in /usr/lib/x86_64-linux-gnu /usr/lib /usr/lib64 /lib/x86_64-linux-gnu; do
+      if [ -e "$d/lib$l.so" ]; then libs="$libs -l$l"; break; fi
+    done
+  done
+  echo "::notice::libarchive link libs:$libs"
   clang++ -O1 -g -fsanitize=address,fuzzer -fno-omit-frame-pointer \
     -Icontrib/oss-fuzz -Ilibarchive contrib/oss-fuzz/libarchive_fuzzer.cc \
-    -o "$OUT/bin/fuzz_target" "$lib" -lz -lbz2 -llzma -lzstd -lz4 \
+    -o "$OUT/bin/fuzz_target" "$lib" $libs \
     2> "$OUT/logs/harness.log" \
     || { echo "::error::libarchive harness link failed: $(head -3 "$OUT/logs/harness.log" | tr '\n' ' ' | head -c 300)"; exit 1; }
   emit_assets; cp "$OUT/assets/archive.dict" "$OUT/dict"
