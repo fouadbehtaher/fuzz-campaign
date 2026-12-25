@@ -43,7 +43,7 @@ jbig2dec_build() {
 #include <stddef.h>
 #include <jbig2.h>
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-    Jbig2Ctx *ctx = jbig2_ctx_new(jbig2_allocator_default(), JBIG2_OPTIONS_EMBEDDED, NULL, NULL, NULL);
+    Jbig2Ctx *ctx = jbig2_ctx_new(NULL, JBIG2_OPTIONS_EMBEDDED, NULL, NULL, NULL);
     if (!ctx) return 0;
     jbig2_data_in(ctx, data, size);
     (void)jbig2_complete_page(ctx);
@@ -86,7 +86,7 @@ libtiff_pixarlog_build() {
   libtiff_common
   export CC=clang CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer-no-link"
   cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DCMAKE_C_FLAGS="$CFLAGS" -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_C_FLAGS="$CFLAGS" -DBUILD_SHARED_LIBS=OFF -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" \
     -Dtiff-tools=OFF -Dtiff-tests=OFF > "$OUT/logs/cmake.log" 2>&1 || { cat "$OUT/logs/cmake.log"; exit 1; }
   cmake --build build-fuzz -j"$(nproc)" > "$OUT/logs/build.log" 2>&1 || { cat "$OUT/logs/build.log"; exit 1; }
   cat > "$OUT/tiff_fuzzer.c" <<'C'
