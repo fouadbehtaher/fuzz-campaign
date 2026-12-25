@@ -81,7 +81,7 @@ jobs:
           sudo apt-get install -y -qq clang llvm lld cmake ninja-build autoconf automake libtool \
             pkg-config zlib1g-dev libjpeg-dev libpng-dev libwebp-dev liblerc-dev \
             libssl-dev libde265-dev libx265-dev libaom-dev libarchive-dev \
-            libfreetype6-dev libopenjp2-7-dev xxd
+            libfreetype6-dev libopenjp2-7-dev libbz2-dev liblzma-dev libzstd-dev liblz4-dev xxd
           clang --version | head -1
 
       - name: Build AFL++
@@ -122,6 +122,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Upload logs and summary (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-logs
+          path: |
+            out/logs
+            out/summary.json
+          if-no-files-found: warn
+
       - name: Upload encrypted bundle
         if: always()
         uses: actions/upload-artifact@v4
@@ -130,6 +140,122 @@ jobs:
           path: out/bundle-${{ matrix.target }}.tar.gz.enc
           if-no-files-found: ignore
           retention-days: 14
+
+  codeql:
+    needs: prepare
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [djvulibre, jbig2dec, libtiff, libheif, openjpeg, libarchive, freetype2, poppler]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: campaign
+
+      - name: Fetch the source tree
+        run: |
+          set -euo pipefail
+          mkdir -p src && cd src
+          case "${{ matrix.project }}" in
+            djvulibre) curl -fsSL -o d.tgz "https://downloads.sourceforge.net/project/djvu/DjVuLibre/3.5.30/djvulibre-3.5.30.tar.gz" && tar xzf d.tgz ;;
+            jbig2dec) git clone --depth 1 --branch 0.20 https://github.com/ArtifexSoftware/jbig2dec.git ;;
+            libtiff) git clone --depth 1 --branch v4.7.2 https://gitlab.com/libtiff/libtiff.git ;;
+            libheif) git clone --depth 1 --branch v1.23.7 https://github.com/strukturag/libheif.git ;;
+            openjpeg) git clone --depth 1 --branch v2.5.4 https://github.com/uclouvain/openjpeg.git ;;
+            libarchive) git clone --depth 1 --branch v3.8.2 https://github.com/libarchive/libarchive.git ;;
+            freetype2) git clone --depth 1 --branch VER-2-13-3 https://gitlab.freedesktop.org/freetype/freetype.git ;;
+            poppler) git clone --depth 1 --branch poppler-25.10.0 https://gitlab.freedesktop.org/poppler/poppler.git ;;
+          esac
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: c-cpp
+          build-mode: none
+          queries: security-extended
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - uses: github/codeql-action/analyze@v3
+        with:
+          output: codeql-results
+          upload: never
+
+      - name: Count findings (numbers only)
+        run: |
+          set -euo pipefail
+          python3 - "${{ matrix.project }}" > codeql-summary.json <<'PY'
+          import glob, json, sys
+          total = 0
+          sev = {}
+          for f in glob.glob("codeql-results/**/*.sarif", recursive=True):
+              d = json.load(open(f, encoding="utf-8"))
+              for run in d.get("runs", []):
+                  for res in run.get("results", []):
+                      total += 1
+                      level = res.get("level") or (res.get("properties", {}) or {}).get("problem.severity", "unknown")
+                      sev[level] = sev.get(level, 0) + 1
+          print(json.dumps({"project": sys.argv[1], "findings": total, "by_severity": sev}, indent=1))
+          PY
+          cat codeql-summary.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codeql-${{ matrix.project }}
+          path: codeql-summary.json
+          retention-days: 14
+
+  arsenal-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: campaign
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the attack box image
+        uses: docker/build-push-action@v6
+        with:
+          context: campaign/deploy/attackbox
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/attackbox:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/attackbox:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Print every tool version into the summary
+        run: |
+          set -euo pipefail
+          docker run --rm "ghcr.io/${{ github.repository_owner }}/attackbox:${{ github.sha }}" /opt/versions.sh | tee versions.txt
+          {
+            echo "### attack box image"
+            echo '```'
+            cat versions.txt
+            echo '```'
+            echo "Image: ghcr.io/${{ github.repository_owner }}/attackbox:${{ github.sha }} (and :latest)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: attackbox-versions
+          path: versions.txt
+          retention-days: 30
 
   aggregate:
     needs: [prepare, fuzz]
