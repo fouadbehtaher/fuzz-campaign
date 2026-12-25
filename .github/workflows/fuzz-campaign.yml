@@ -132,6 +132,16 @@ jobs:
             out/summary.json
           if-no-files-found: warn
 
+      - name: Annotate the failure
+        if: failure()
+        run: |
+          set -uo pipefail
+          for f in out/logs/*.log; do
+            [ -f "$f" ] || continue
+            echo "::error::==== $(basename "$f") last 25 lines ===="
+            tail -n 25 "$f" | sed 's/^/::error::/' || true
+          done
+
       - name: Upload encrypted bundle
         if: always()
         uses: actions/upload-artifact@v4
@@ -178,12 +188,18 @@ jobs:
           languages: c-cpp
           build-mode: none
           queries: security-extended
-          config-file: ./.github/codeql/codeql-config.yml
+          config-file: ./campaign/.github/codeql/codeql-config.yml
 
       - uses: github/codeql-action/analyze@v3
         with:
           output: codeql-results
           upload: never
+
+      - name: Annotate the failure
+        if: failure()
+        run: |
+          echo "::error::codeql ${{ matrix.project }} failed - init or analyze step above"
+          ls -la codeql-results 2>&1 | sed 's/^/::error::/' || true
 
       - name: Count findings (numbers only)
         run: |
@@ -238,6 +254,10 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/attackbox:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Annotate the failure
+        if: failure()
+        run: echo "::error::attack box image build or push failed - see the buildx step"
 
       - name: Print every tool version into the summary
         run: |
