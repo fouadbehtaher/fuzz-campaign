@@ -1,0 +1,43 @@
+{
+  "record_version": 1,
+  "found_at": "2026-12-25",
+  "target": "jbig2dec",
+  "engine": "libfuzzer",
+  "campaign": {
+    "run_number": 28,
+    "run_id": 51742406955,
+    "commit": "4ec16f6b",
+    "workflow": ".github/workflows/fuzz-campaign.yml"
+  },
+  "build": {
+    "library": "jbig2dec 0.20",
+    "source": "https://github.com/ArtifexSoftware/jbig2dec/releases/download/0.20/jbig2dec-0.20.tar.gz",
+    "harness": "in-repo jbig2_fuzzer.c (jbig2_ctx_new EMBEDDED, jbig2_data_in, jbig2_complete_page)",
+    "compiler": "clang, -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer",
+    "platform": "GitHub Actions ubuntu-latest runner",
+    "fuzz_flags": "-max_total_time=600 -timeout=25 -max_len=1048576 -rss_limit_mb=8192"
+  },
+  "crash": {
+    "class": "allocation",
+    "subclass": "allocation-size-too-big",
+    "memory_corruption": false,
+    "assessment": "the requested allocation exceeds the allocator maximum; the call fails and the library returns an error. Resource exhaustion, not memory corruption.",
+    "sanitizer_error": "AddressSanitizer: requested allocation size exceeds the maximum supported size",
+    "symbols": "omitted from this public record by campaign rule; the full stack and the crashing input are in the encrypted bundle for run 28"
+  },
+  "input": {
+    "bytes": 864,
+    "sha256": "2a7692dba088b1102a4a29549e8503332267fb5c9768687cadaf182894e838c4",
+    "stored": "encrypted bundle, run 28 (bundle-jbig2dec.tar.gz.enc)"
+  },
+  "reproduction": {
+    "reproduced_locally": true,
+    "how": "gcc + ASan build of the same harness and driver, same input bytes",
+    "when": "2026-12-25"
+  },
+  "disposition": {
+    "filed_upstream": false,
+    "reason": "not memory-unsafe and not payable; recorded for completeness only",
+    "action": "keep fuzzing the target; no report"
+  }
+}
