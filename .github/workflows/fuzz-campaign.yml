@@ -166,7 +166,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [djvulibre, jbig2dec, libtiff, libheif, openjpeg, libarchive, freetype2, poppler]
+        # openjpeg dropped: unmaintained since July 2026 and already covered by
+        # OSS-Fuzz with the same engines, so nothing found there is a differentiator.
+        project: [djvulibre, jbig2dec, libtiff, libheif, libarchive, freetype2, poppler]
     steps:
       - uses: actions/checkout@v4
         with:
