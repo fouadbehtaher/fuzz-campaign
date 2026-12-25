@@ -141,14 +141,16 @@ jobs:
           git add "corpus/$TARGET.zip"
           if git diff --cached --quiet; then echo "::notice::corpus unchanged"; exit 0; fi
           git commit -q -m "corpus: $TARGET ($m inputs) [skip ci]"
-          for i in 1 2 3 4 5; do
-            if git pull --rebase -q origin main && git push -q origin HEAD:main; then
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            git fetch -q origin main || true
+            git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true
+            if git push -q origin HEAD:main; then
               echo "::notice::corpus committed: $m inputs, $(du -h "corpus/$TARGET.zip" | cut -f1)"
               exit 0
             fi
-            sleep $((i*5))
+            sleep $((i*6))
           done
-          echo "::error::could not push the corpus for $TARGET after 5 attempts"
+          echo "::error::could not push the corpus for $TARGET after 10 attempts; the next run starts from the previous corpus"
           exit 0
 
       - name: Summarise (numbers only)
