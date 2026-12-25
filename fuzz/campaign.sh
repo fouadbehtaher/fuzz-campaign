@@ -865,6 +865,12 @@ PY
             timeout 30 "$OUT/bin/fuzz_target" "$f" 2>&1 || true)
       # Publish the crash class only: a category word, never a symbol, frame or input.
       cls=unknown
+      case "$(basename "$f")" in
+        slow-unit-*) cls=slow-unit ;;
+        timeout-*) cls=timeout ;;
+        leak-*) cls=leak ;;
+        oom-*|out-of-memory-*) cls=out-of-memory ;;
+      esac
       case "$out" in
         *AddressSanitizer*heap-buffer-overflow*) cls=heap-buffer-overflow ;;
         *AddressSanitizer*stack-buffer-overflow*) cls=stack-buffer-overflow ;;
@@ -877,6 +883,10 @@ PY
         *"runtime error"*) cls=ubsan-runtime-error ;;
         *ALARM*|*timeout*) cls=timeout ;;
         *libFuzzer*deadly*signal*) cls=deadly-signal ;;
+      esac
+      case "$out" in
+        *AddressSanitizer*|*"runtime error"*) : ;;
+        *) case "$(basename "$f")" in slow-unit-*) cls=slow-unit ;; esac ;;
       esac
       if command -v sha256sum >/dev/null 2>&1; then
         echo "::notice::crash target=$TARGET class=$cls artifact=$(basename "$f") bytes=$(wc -c < "$f") sha256=$(sha256sum "$f" | cut -d' ' -f1)"
