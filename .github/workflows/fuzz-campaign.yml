@@ -141,8 +141,9 @@ jobs:
           set -uo pipefail
           for f in out/logs/*.log; do
             [ -f "$f" ] || continue
-            echo "::error::==== $(basename "$f") last 25 lines ===="
-            tail -n 25 "$f" | sed 's/^/::error::/' || true
+            echo "::error::==== $(basename "$f") error lines ===="
+            grep -iE 'error|undefined reference|fatal|no such file|cannot find|not found|failed' "$f" \
+              | tail -n 12 | sed 's/^/::error::/' || true
           done
 
       - name: Upload encrypted bundle
