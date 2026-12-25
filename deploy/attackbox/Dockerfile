@@ -32,9 +32,9 @@ RUN set -eux; \
 # honggfuzz), so it is built from its own release tag.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends libunwind-dev libbfd-dev libcapstone-dev binutils-dev; \
+    apt-get install -y --no-install-recommends libunwind-dev libbfd-dev libcapstone-dev binutils-dev checksec; \
     git clone --depth 1 --branch 2.6 https://github.com/google/honggfuzz /tmp/honggfuzz; \
-    cd /tmp/honggfuzz && make -j"$(nproc)" && make install PREFIX=/usr/local; \
+    cd /tmp/honggfuzz && make -j"$(nproc)" CFLAGS="-O2 -Wno-error" && make install PREFIX=/usr/local; \
     cd / && rm -rf /tmp/honggfuzz; \
     rm -rf /var/lib/apt/lists/*
 
@@ -51,7 +51,7 @@ RUN set -eux; \
 # Python tooling for analysis and exploit work. libFuzzer itself ships with
 # clang, so no separate libfuzzer package is needed.
 RUN pip3 install --no-cache-dir --break-system-packages \
-      pwntools semgrep bandit checksec pyelftools capstone requests
+      pwntools semgrep bandit pyelftools capstone requests
 
 # Anchore grype and Aqua trivy from their release binaries, pinned by version.
 RUN set -eux; \
