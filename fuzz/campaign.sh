@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # All campaign logic in one file so the repository stays small and reviewable.
-# Usage: campaign.sh <build|seed|fuzz|summarise|encrypt> <target> <work> <out> [budget]
+# Usage: campaign.sh <build|seed|gate|fuzz|summarise|encrypt> <target> <work> <out> [budget]
 set -euo pipefail
 trap 'echo "::error::campaign.sh failed at line $LINENO: $BASH_COMMAND"' ERR
 MODE="$1"; TARGET="$2"; WORK="$3"; OUT="$4"; BUDGET="${5:-0}"
@@ -209,6 +209,36 @@ PY
       echo "DICT=$WORK/afl/dictionaries/tiff.dict" >> "$GITHUB_ENV"
     fi
     echo "seed files: $(find "$OUT/corpus" -type f | wc -l)"
+    ;;
+  gate)
+    # A CLI target that parses its own arguments instead of the file shows a
+    # handful of edges. Catch that before the budget is spent, not after.
+    engine=$(cat "$OUT/engine" 2>/dev/null || echo unknown)
+    min_edges="${GATE_MIN_EDGES:-50}"
+    case "$engine" in
+      afl)
+        rm -rf "$OUT/gate"; mkdir -p "$OUT/gate"
+        timeout 60 afl-fuzz -i "$OUT/corpus" -o "$OUT/gate" -V 15 -m none -t 2000+ \
+          -- "$OUT/bin/fuzz_target" @@ > "$OUT/logs/gate.log" 2>&1 || true
+        st=$(find "$OUT/gate" -name fuzzer_stats 2>/dev/null | head -1 || true)
+        edges=0
+        if [ -n "${st:-}" ]; then
+          edges=$(awk -F: '/^edges_found/{gsub(/ /,"",$2);print $2}' "$st" 2>/dev/null || echo 0)
+        fi
+        edges=${edges:-0}
+        echo "gate: target=$TARGET engine=$engine edges_found=$edges minimum=$min_edges"
+        if [ "$edges" -lt "$min_edges" ]; then
+          echo "::error::$TARGET found only $edges edges in a 15s dry run (minimum $min_edges). The CLI invocation is probably wrong, so the budget was not spent. See out/logs/gate.log."
+          rm -rf "$OUT/gate"
+          exit 3
+        fi
+        rm -rf "$OUT/gate" ;;
+      libfuzzer)
+        echo "gate: target=$TARGET engine=libfuzzer, harness calls the library directly - no CLI argument gate" ;;
+      *)
+        echo "::error::$TARGET has no engine marker; the build step did not complete"
+        exit 3 ;;
+    esac
     ;;
   fuzz)
     engine=$(cat "$OUT/engine")
