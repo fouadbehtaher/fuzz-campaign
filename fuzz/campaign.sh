@@ -173,7 +173,9 @@ CXX
   echo "::notice::libheif stage=configure done"
   echo "::notice::libheif stage=build done"
   # libheif keeps its public headers in libheif/api/libheif, not libheif/.
-  clang++ -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer -Ilibheif/api -Ibuild-fuzz/libheif \
+  # heif_version.h is generated into the build tree, so both trees need to be on the path.
+  clang++ -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer \
+    -Ilibheif/api -Ibuild-fuzz/libheif -Ibuild-fuzz/libheif/api -Ibuild-fuzz/libheif/api/libheif \
     -o "$OUT/bin/fuzz_target" "$OUT/heif_fuzzer.cc" build-fuzz/libheif/libheif.a 2> "$OUT/logs/harness.log" \
     || { echo "::error::libheif harness link failed"; tail -n 20 "$OUT/logs/harness.log" | sed 's/^/::error::/'; exit 1; }
   echo "::notice::libheif stage=harness done"
