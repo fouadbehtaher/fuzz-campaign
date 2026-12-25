@@ -298,6 +298,29 @@ fetch_pinned() {
   fi
 }
 
+poppler_build() {
+  cd "$WORK"
+  fetch_pinned poppler https://gitlab.freedesktop.org/poppler/poppler.git 68d8cab99a4445b8064c406fef16457b79f1e4ff
+  cd poppler
+  echo "::notice::poppler pinned at $(git rev-parse --short HEAD)"
+  export CC=afl-clang-fast CXX=afl-clang-fast++
+  export CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address"
+  export CXXFLAGS="$CFLAGS" LDFLAGS="-fsanitize=address"
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_SHARED_LIBS=OFF \
+    -DENABLE_UTILS=ON -DENABLE_CPP=OFF -DENABLE_GLIB=OFF -DENABLE_GOBJECT_INTROSPECTION=OFF \
+    -DENABLE_QT5=OFF -DENABLE_QT6=OFF -DENABLE_LIBTIFF=OFF -DENABLE_LIBCURL=OFF \
+    -DENABLE_NSS3=OFF -DENABLE_GPGME=OFF -DENABLE_HARFBUZZ=OFF -DENABLE_BROTLI=OFF \
+    -DENABLE_BOOST=OFF -DENABLE_LCMS=OFF -DFONT_CONFIGURATION=generic \
+    -DENABLE_LIBPNG=ON -DENABLE_LIBJPEG=ON -DENABLE_ZLIB=ON -DENABLE_SPLASH=ON \
+    -DCMAKE_C_FLAGS="$CFLAGS" -DCMAKE_CXX_FLAGS="$CFLAGS" > "$OUT/logs/cmake.log" 2>&1 \
+    || { echo "::error::poppler configure failed"; tail -n 15 "$OUT/logs/cmake.log" | sed 's/^/::error::/'; exit 1; }
+  cmake --build build -j"$(nproc)" --target pdftotext > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::poppler build failed"; grep -o "error: [^\"]*" "$OUT/logs/build.log" | head -8 | sed 's/^/::error::/'; tail -n 10 "$OUT/logs/build.log" | sed 's/^/::error::/'; exit 1; }
+  cp build/utils/pdftotext "$OUT/bin/pdftotext"
+  printf 'pdftotext -q @@ /dev/null\n' > "$OUT/cmd"
+  echo afl > "$OUT/engine"
+}
+
 libarchive_build() {
   cd "$WORK"
   fetch_pinned libarchive https://github.com/libarchive/libarchive.git 2d3a853910193791ca11e71784542603e17f4924
@@ -403,6 +426,7 @@ case "$MODE" in
       libtiff_tiffcrop) libtiff_tiffcrop_build ;;
       libtiff_pixarlog) libtiff_pixarlog_build ;;
       libheif_box) libheif_box_build ;;
+      poppler) poppler_build ;;
       libarchive) libarchive_build ;;
       freetype) freetype_build ;;
       *) echo "unknown target $TARGET"; exit 1 ;;
@@ -410,6 +434,18 @@ case "$MODE" in
     ;;
   seed)
     case "$TARGET" in
+      poppler)
+        cd "$WORK"
+        if [ ! -d poppler-test ]; then
+          curl -fsSL -o poppler-test.tar.gz 'https://gitlab.freedesktop.org/poppler/test/-/archive/master/test-master.tar.gz' \
+            && mkdir -p poppler-test && tar xzf poppler-test.tar.gz -C poppler-test --strip-components=1
+        fi
+        n=0
+        for f in $(find poppler-test -name '*.pdf' -size -2M 2>/dev/null | head -200 || true); do
+          cp "$f" "$OUT/corpus/pdf-$(basename "$f")" 2>/dev/null && n=$((n+1)) || true
+        done
+        echo "::notice::poppler seeds written: $n"
+        ;;
       libarchive)
         cd "$WORK/libarchive"
         python3 - "$OUT/corpus" <<'PY'
