@@ -2,6 +2,7 @@
 # All campaign logic in one file so the repository stays small and reviewable.
 # Usage: campaign.sh <build|seed|fuzz|summarise|encrypt> <target> <work> <out> [budget]
 set -euo pipefail
+trap 'echo "::error::campaign.sh failed at line $LINENO: $BASH_COMMAND"' ERR
 MODE="$1"; TARGET="$2"; WORK="$3"; OUT="$4"; BUDGET="${5:-0}"
 mkdir -p "$WORK" "$OUT/bin" "$OUT/logs" "$OUT/corpus" "$OUT/crashes"
 
@@ -217,13 +218,16 @@ PY
           ${DICT:+-x "$DICT"} -- "$OUT/bin/fuzz_target" @@ > "$OUT/logs/afl.log" 2>&1 || true
         find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true ;;
       libfuzzer)
-        "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout=25 \
+        "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout=25 -max_len=1048576 \
           -rss_limit_mb=4096 -artifact_prefix="$OUT/crashes/" ${DICT:+-dict="$DICT"} \
           -print_final_stats=1 > "$OUT/logs/libfuzzer.log" 2>&1 || true ;;
     esac
     echo "crash files: $(find "$OUT/crashes" -type f | wc -l)"
     ;;
   summarise)
+    echo "summarise: TARGET=$TARGET WORK=$WORK OUT=$OUT"
+    ls -la "$OUT" 2>&1 | head -20
+    ls -la "$OUT/afl" 2>&1 | head -10
     engine=$(cat "$OUT/engine" 2>/dev/null || echo unknown)
     execs=0; cov=null; unit="edges"
     case "$engine" in
