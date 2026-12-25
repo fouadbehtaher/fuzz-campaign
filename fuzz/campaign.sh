@@ -863,6 +863,26 @@ PY
       [ "$n" -gt 3 ] && break
       out=$(ASAN_OPTIONS=abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1 \
             timeout 30 "$OUT/bin/fuzz_target" "$f" 2>&1 || true)
+      # Publish the crash class only: a category word, never a symbol, frame or input.
+      cls=unknown
+      case "$out" in
+        *AddressSanitizer*heap-buffer-overflow*) cls=heap-buffer-overflow ;;
+        *AddressSanitizer*stack-buffer-overflow*) cls=stack-buffer-overflow ;;
+        *AddressSanitizer*global-buffer-overflow*) cls=global-buffer-overflow ;;
+        *AddressSanitizer*use-after-free*) cls=use-after-free ;;
+        *AddressSanitizer*double-free*) cls=double-free ;;
+        *AddressSanitizer*SEGV*) cls=segv ;;
+        *AddressSanitizer*allocation-size-too-big*) cls=allocation-size-too-big ;;
+        *AddressSanitizer*out-of-memory*) cls=out-of-memory ;;
+        *"runtime error"*) cls=ubsan-runtime-error ;;
+        *ALARM*|*timeout*) cls=timeout ;;
+        *libFuzzer*deadly*signal*) cls=deadly-signal ;;
+      esac
+      if command -v sha256sum >/dev/null 2>&1; then
+        echo "::notice::crash target=$TARGET class=$cls artifact=$(basename "$f") bytes=$(wc -c < "$f") sha256=$(sha256sum "$f" | cut -d' ' -f1)"
+      else
+        echo "::notice::crash target=$TARGET class=$cls artifact=$(basename "$f") bytes=$(wc -c < "$f")"
+      fi
       frames=$(printf '%s\n' "$out" | grep -E '^ +#[0-9]+ ' | head -6 || true)
       first=$(printf '%s\n' "$frames" | grep -oE '/[^ ]+\.(c|cpp|cc):[0-9]+' | head -1 || true)
       case "${first:-}" in
