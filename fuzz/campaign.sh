@@ -231,7 +231,7 @@ PY
     execs=0; cov=null; unit="edges"
     case "$engine" in
       afl)
-        st=$(find "$OUT/afl" -name fuzzer_stats 2>/dev/null | head -1)
+        st=$(find "$OUT/afl" -name fuzzer_stats 2>/dev/null | head -1 || true)
         if [ -n "$st" ]; then
           execs=$(awk -F: '/^execs_done/{gsub(/ /,"",$2);print $2}' "$st" || echo 0)
           cov=$(awk -F: '/^edges_found/{gsub(/ /,"",$2);print $2}' "$st" || echo null)
