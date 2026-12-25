@@ -173,6 +173,7 @@ CXX
   echo "::notice::libheif stage=configure done"
   echo "::notice::libheif stage=build done"
   # libheif keeps its public headers in libheif/api/libheif, not libheif/.
+  # SharpYuvConvert comes from libwebp sharpyuv, which libheif links when it finds it.
   # heif_version.h is generated into the build tree and its location depends on
   # the cmake layout, so find it and derive the include root instead of guessing.
   vh=$(find build-fuzz -name heif_version.h 2>/dev/null | head -1 || true)
@@ -182,7 +183,7 @@ CXX
   clang++ -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer \
     -Ilibheif/api $vinc \
     -o "$OUT/bin/fuzz_target" "$OUT/heif_fuzzer.cc" build-fuzz/libheif/libheif.a \
-    -ldl -lpthread -lm 2> "$OUT/logs/harness.log" \
+    -ldl -lpthread -lm -lsharpyuv -lwebp 2> "$OUT/logs/harness.log" \
     || { echo "::error::libheif harness link failed; first undefined symbols:"
          grep -o "undefined reference to [^ ]*" "$OUT/logs/harness.log" | head -5 | sed 's/^/::error::/' || true
          tail -n 10 "$OUT/logs/harness.log" | sed 's/^/::error::/'; exit 1; }
