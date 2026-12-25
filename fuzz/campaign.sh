@@ -144,7 +144,9 @@ libheif_box_build() {
     -DCMAKE_C_FLAGS="$CFLAGS" -DCMAKE_CXX_FLAGS="$CXXFLAGS" -DBUILD_SHARED_LIBS=OFF \
     -DWITH_EXAMPLES=ON -DWITH_LIBDE265=OFF -DWITH_X265=OFF -DWITH_AOM_DECODER=OFF \
     -DWITH_AOM_ENCODER=OFF -DWITH_DAV1D=OFF -DWITH_RAV1E=OFF \
-    -DWITH_JPEG_DECODER=OFF -DWITH_JPEG_ENCODER=OFF > "$OUT/logs/cmake.log" 2>&1
+    -DWITH_JPEG_DECODER=OFF -DWITH_JPEG_ENCODER=OFF \
+    -DWITH_EXAMPLES=OFF -DBUILD_TESTING=OFF \
+    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" > "$OUT/logs/cmake.log" 2>&1
   cmake --build build-fuzz -j"$(nproc)" > "$OUT/logs/build.log" 2>&1
   cat > "$OUT/heif_fuzzer.cc" <<'CXX'
 #include <cstdint>
@@ -179,7 +181,7 @@ case "$MODE" in
   seed)
     case "$TARGET" in
       jbig2dec)
-        cd "$WORK/jbig2dec"; find . -name '*.jb2' -o -name '*.jbig2' | head -300 | while read -r f; do
+        cd "$WORK/jbig2dec-0.20"; find . \( -name '*.jb2' -o -name '*.jbig2' \) | head -300 | while read -r f; do
           cp "$f" "$OUT/corpus/$(echo "$f" | tr '/' '_')"; done
         [ -d test/streams ] && cp test/streams/* "$OUT/corpus/" 2>/dev/null || true ;;
       libtiff_tiffcrop|libtiff_pixarlog)
