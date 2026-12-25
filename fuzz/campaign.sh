@@ -398,6 +398,18 @@ CXX
 case "$MODE" in
   build)
     case "$TARGET" in
+      djvulibre_mmr) djvulibre_build ;;
+      jbig2dec) jbig2dec_build ;;
+      libtiff_tiffcrop) libtiff_tiffcrop_build ;;
+      libtiff_pixarlog) libtiff_pixarlog_build ;;
+      libheif_box) libheif_box_build ;;
+      libarchive) libarchive_build ;;
+      freetype) freetype_build ;;
+      *) echo "unknown target $TARGET"; exit 1 ;;
+    esac
+    ;;
+  seed)
+    case "$TARGET" in
       libarchive)
         cd "$WORK/libarchive"
         python3 - "$OUT/corpus" <<'PY'
@@ -431,18 +443,6 @@ PY
         for f in $seeds; do cp "$f" "$OUT/corpus/$(echo "$f" | tr '/' '_')" 2>/dev/null && n=$((n+1)) || true; done
         echo "::notice::freetype seeds written: $n"
         ;;
-      djvulibre_mmr) djvulibre_build ;;
-      jbig2dec) jbig2dec_build ;;
-      libtiff_tiffcrop) libtiff_tiffcrop_build ;;
-      libtiff_pixarlog) libtiff_pixarlog_build ;;
-      libheif_box) libheif_box_build ;;
-      libarchive) libarchive_build ;;
-      freetype) freetype_build ;;
-      *) echo "unknown target $TARGET"; exit 1 ;;
-    esac
-    ;;
-  seed)
-    case "$TARGET" in
       jbig2dec)
         cd "$WORK/jbig2dec-0.20"
         seeds=$(find . \( -name '*.jb2' -o -name '*.jbig2' \) | head -300 || true)
