@@ -1,0 +1,12 @@
+name: fuzz-campaign codeql
+# Analysis only. Results stay on the runner as counts; nothing is uploaded to
+# GitHub code scanning, so no finding from an unpatched third-party library is
+# published by this repository.
+paths-ignore:
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/doc/**"
+  - "**/docs/**"
+  - "**/*.md"
+queries:
+  - uses: security-extended
