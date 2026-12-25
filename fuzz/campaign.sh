@@ -241,14 +241,14 @@ PY
           total=$((total + c)); n=$((n + 1))
         done
         edges=$(( total / n ))
-        echo "gate: target=$TARGET engine=$engine seeds_measured=$n avg_edges=$edges minimum=$min_edges"
+        echo "::notice::gate target=$TARGET engine=$engine seeds_measured=$n avg_edges=$edges minimum=$min_edges"
         if [ "$edges" -lt "$min_edges" ]; then
           echo "::error::$TARGET reached only $edges instrumented edges per seed across $n seeds (minimum $min_edges). The CLI invocation is probably wrong, so the budget was not spent."
           exit 3
         fi
         rm -f "$map" "$map.one" ;;
       libfuzzer)
-        echo "gate: target=$TARGET engine=libfuzzer, harness calls the library directly - no CLI argument gate" ;;
+        echo "::notice::gate target=$TARGET engine=libfuzzer skipped: the harness calls the library directly" ;;
       *)
         echo "::error::$TARGET has no engine marker; the build step did not complete"
         exit 3 ;;
