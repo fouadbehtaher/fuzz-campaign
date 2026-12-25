@@ -205,19 +205,23 @@ case "$MODE" in
   seed)
     case "$TARGET" in
       jbig2dec)
-        cd "$WORK/jbig2dec-0.20"; find . \( -name '*.jb2' -o -name '*.jbig2' \) | head -300 | while read -r f; do
-          cp "$f" "$OUT/corpus/$(echo "$f" | tr '/' '_')"; done
+        cd "$WORK/jbig2dec-0.20"
+        seeds=$(find . \( -name '*.jb2' -o -name '*.jbig2' \) | head -300 || true)
+        for f in $seeds; do cp "$f" "$OUT/corpus/$(echo "$f" | tr '/' '_')" 2>/dev/null || true; done
         [ -d test/streams ] && cp test/streams/* "$OUT/corpus/" 2>/dev/null || true ;;
       libtiff_tiffcrop|libtiff_pixarlog)
-        cd "$WORK/libtiff"; find test/images -name '*.tif*' | head -300 | while read -r f; do
-          cp "$f" "$OUT/corpus/$(echo "$f" | tr '/' '_')"; done ;;
+        cd "$WORK/libtiff"
+        seeds=$(find test/images -name '*.tif*' | head -300 || true)
+        for f in $seeds; do cp "$f" "$OUT/corpus/$(echo "$f" | tr '/' '_')" 2>/dev/null || true; done ;;
       libheif_box)
-        cd "$WORK/libheif"; find . \( -name '*.heic' -o -name '*.heif' -o -name '*.avif' \) | head -100 | while read -r f; do
-          cp "$f" "$OUT/corpus/$(echo "$f" | tr '/' '_')"; done ;;
+        cd "$WORK/libheif"
+        seeds=$(find . \( -name '*.heic' -o -name '*.heif' -o -name '*.avif' \) | head -100 || true)
+        echo "::notice::libheif seeds found: $(printf '%s' "$seeds" | grep -c . || true)"
+        for f in $seeds; do cp "$f" "$OUT/corpus/$(echo "$f" | tr '/' '_')" 2>/dev/null || true; done ;;
       djvulibre_mmr)
         cd "$WORK/djvulibre-3.5.30"
-        find . \( -name '*.djvu' -o -name '*.djv' \) | head -200 | while read -r f; do
-          cp "$f" "$OUT/corpus/src_$(basename "$f")" 2>/dev/null || true; done
+        seeds=$(find . \( -name '*.djvu' -o -name '*.djv' \) | head -200 || true)
+        for f in $seeds; do cp "$f" "$OUT/corpus/src_$(basename "$f")" 2>/dev/null || true; done
         mkdir -p "$WORK/seedimg"
         python3 - "$WORK/seedimg" <<'PY'
 import sys, zlib, struct
