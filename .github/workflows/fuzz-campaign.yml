@@ -9,9 +9,9 @@ on:
         required: false
         default: "19800"
       targets:
-        description: "Subset of: djvulibre_mmr,jbig2dec,libtiff_tiffcrop,libtiff_pixarlog,libheif_box,libarchive,freetype,poppler"
+        description: "Subset of: djvulibre_mmr,jbig2dec,libtiff_tiffcrop,libtiff_pixarlog,libheif_box,libarchive,freetype,poppler,libjpeg_turbo,zlib,libgif"
         required: false
-        default: "djvulibre_mmr,jbig2dec,libtiff_tiffcrop,libtiff_pixarlog,libheif_box,libarchive,freetype,poppler"
+        default: "djvulibre_mmr,jbig2dec,libtiff_tiffcrop,libtiff_pixarlog,libheif_box,libarchive,freetype,poppler,libjpeg_turbo,zlib,libgif"
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
           python3 - "${{ inputs.targets }}" <<'PY' > matrix.json
           import json, sys
           want = [t.strip() for t in sys.argv[1].split(",") if t.strip()]
-          known = ["djvulibre_mmr","jbig2dec","libtiff_tiffcrop","libtiff_pixarlog","libheif_box","libarchive","freetype","poppler"]
+          known = ["djvulibre_mmr","jbig2dec","libtiff_tiffcrop","libtiff_pixarlog","libheif_box","libarchive","freetype","poppler","libjpeg_turbo","zlib","libgif"]
           bad = [t for t in want if t not in known]
           if bad:
               raise SystemExit("unknown target(s): " + ",".join(bad))
