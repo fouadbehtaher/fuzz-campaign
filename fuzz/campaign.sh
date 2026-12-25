@@ -139,6 +139,210 @@ C
   echo libfuzzer > "$OUT/engine"
 }
 
+emit_assets() {
+  # Write the harness source and dictionaries the two added targets need.
+  mkdir -p "$OUT/assets"
+  cat > "$OUT/assets/ft_fuzz.cc" <<'FT_EOF'
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdlib.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_GLYPH_H
+#include FT_MODULE_H
+#include FT_SYNTHESIS_H
+#include FT_TRUETYPE_TABLES_H
+#include FT_ADVANCES_H
+#include FT_MULTIPLE_MASTERS_H
+
+static void load_all(FT_Face face) {
+  if (face->num_glyphs <= 0) return;
+  long n = face->num_glyphs;
+  if (n > 600) n = 600;
+  FT_Int32 modes[3] = {FT_LOAD_DEFAULT,
+                       FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP,
+                       FT_LOAD_FORCE_AUTOHINT};
+  for (long g = 0; g < n; g++) {
+    for (int m = 0; m < 3; m++) {
+      if (FT_Load_Glyph(face, (FT_UInt)g, modes[m]) == 0) {
+        if (face->glyph->format != FT_GLYPH_FORMAT_BITMAP)
+          FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL);
+        FT_Load_Glyph(face, (FT_UInt)g, modes[m] | FT_LOAD_NO_SCALE);
+      }
+    }
+    if (face->face_flags & FT_FACE_FLAG_SCALABLE) {
+      FT_Fixed adv = 0;
+      FT_Get_Advance(face, (FT_UInt)g, FT_LOAD_DEFAULT, &adv);
+    }
+  }
+}
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+  if (size < 8 || size > (1u << 20)) return 0;
+  FT_Library lib = NULL;
+  if (FT_Init_FreeType(&lib)) return 0;
+
+  for (int iv = 35; iv <= 40; iv += 5) {
+    FT_UInt v = (FT_UInt)iv;
+    FT_Property_Set(lib, "truetype", "interpreter-version", &v);
+    FT_Face probe = NULL;
+  if (FT_New_Memory_Face(lib, data, (FT_Long)size, -1, &probe) == 0) {
+    long nfaces = probe->num_faces;
+    FT_Done_Face(probe);
+    if (nfaces < 1) nfaces = 1;
+    if (nfaces > 4) nfaces = 4;
+    for (long fi = 0; fi < nfaces; fi++) {
+      FT_Face face = NULL;
+      if (FT_New_Memory_Face(lib, data, (FT_Long)size, fi, &face)) continue;
+      if (FT_IS_SCALABLE(face))
+        FT_Set_Char_Size(face, 0, 20 * 64, 72, 72);
+      else
+        FT_Set_Pixel_Sizes(face, 16, 16);
+      if (face->face_flags & FT_FACE_FLAG_MULTIPLE_MASTERS) {
+        FT_MM_Var *mm = NULL;
+        if (FT_Get_MM_Var(face, &mm) == 0) {
+          if (mm->num_axis > 0 && mm->num_axis <= 32) {
+            FT_Fixed *coords = (FT_Fixed *)calloc(mm->num_axis, sizeof(FT_Fixed));
+            if (coords) {
+              for (FT_UInt a = 0; a < mm->num_axis; a++) {
+                FT_Var_Axis *ax = &mm->axis[a];
+                coords[a] = ax->minimum + (ax->maximum - ax->minimum) / 3;
+              }
+              FT_Set_Var_Design_Coordinates(face, mm->num_axis, coords);
+              free(coords);
+            }
+          }
+          FT_Done_MM_Var(lib, mm);
+        }
+      }
+      load_all(face);
+      FT_Done_Face(face);
+    }
+  }
+  }
+  FT_Done_FreeType(lib);
+  return 0;
+}
+FT_EOF
+  cat > "$OUT/assets/archive.dict" <<'AR_EOF'
+ustar="ustar"
+ustar00="ustar\x0000"
+cpio_odc="070707"
+cpio_newc="070701"
+zip="PK\x03\x04"
+zip_eocd="PK\x05\x06"
+rar4="Rar!\x1a\x07\x00"
+rar5="Rar!\x1a\x07\x01\x00"
+sevenz="7z\xbc\xaf\x27\x1c"
+bzip2="BZh"
+gzip="\x1f\x8b\x08"
+xz="\xfd7zXZ\x00"
+zstd="\x28\xb5\x2f\xfd"
+lz4="\x04\x22\x4d\x18"
+cab="MSCF"
+xar="xar!"
+ar="!<arch>\x0a"
+iso9660="CD001"
+lha="\x2d\x6ch\x2d"
+warc="WARC/1.0"
+png="\x89PNG\x0d\x0a\x1a\x0a"
+AR_EOF
+  cat > "$OUT/assets/sfnt.dict" <<'SF_EOF'
+sfnt1="\x00\x01\x00\x00"
+otto="OTTO"
+true="true"
+typ1="typ1"
+ttcf="ttcf"
+cmap="cmap"
+glyf="glyf"
+loca="loca"
+head="head"
+hhea="hhea"
+hmtx="hmtx"
+maxp="maxp"
+cvt="cvt "
+fpgm="fpgm"
+prep="prep"
+gasp="gasp"
+kern="kern"
+gdef="GDEF"
+gpos="GPOS"
+gsub="GSUB"
+fvar="fvar"
+gvar="gvar"
+hvar="HVAR"
+avar="avar"
+mvar="MVAR"
+sbix="sbix"
+colr="COLR"
+cpal="CPAL"
+svg="SVG "
+cff="CFF "
+cff2="CFF2"
+vorg="VORG"
+vdmx="VDMX"
+SF_EOF
+}
+
+fetch_pinned() {
+  # fetch_pinned <dir> <url> <sha>
+  local dir="$1" url="$2" sha="$3"
+  if [ ! -d "$dir/.git" ]; then
+    mkdir -p "$dir" && cd "$dir"
+    git init -q .
+    git remote add origin "$url"
+    git fetch -q --depth 1 origin "$sha" 2>/dev/null || git fetch -q origin "$sha" 2>/dev/null || git fetch -q origin
+    git checkout -q "$sha" 2>/dev/null || { echo "::error::cannot check out pinned $dir at $sha"; exit 1; }
+    cd - >/dev/null
+  fi
+}
+
+libarchive_build() {
+  cd "$WORK"
+  fetch_pinned libarchive https://github.com/libarchive/libarchive.git 2d3a853910193791ca11e71784542603e17f4924
+  cd libarchive
+  echo "::notice::libarchive pinned at $(git rev-parse --short HEAD)"
+  export CC=clang CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer-no-link"
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DENABLE_OPENSSL=OFF -DENABLE_LIBXML2=OFF \
+    -DENABLE_EXPAT=OFF -DENABLE_ZLIB=ON -DENABLE_BZip2=ON -DENABLE_LZMA=ON \
+    -DENABLE_ZSTD=ON -DENABLE_LZ4=ON -DENABLE_ACL=OFF -DENABLE_XATTR=OFF \
+    -DENABLE_TEST=OFF -DENABLE_TAR=OFF -DENABLE_CPIO=OFF -DENABLE_CAT=OFF \
+    -DENABLE_INSTALL=OFF -DCMAKE_C_FLAGS="$CFLAGS" > "$OUT/logs/cmake.log" 2>&1 \
+    || { echo "::error::libarchive configure failed"; tail -n 15 "$OUT/logs/cmake.log" | sed 's/^/::error::/'; exit 1; }
+  cmake --build build -j"$(nproc)" --target archive_static > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::libarchive build failed"; tail -n 15 "$OUT/logs/build.log" | sed 's/^/::error::/'; exit 1; }
+  clang -O1 -g -fsanitize=address,fuzzer -fno-omit-frame-pointer \
+    -Icontrib/oss-fuzz -Ilibarchive contrib/oss-fuzz/libarchive_fuzzer.cc \
+    -o "$OUT/bin/fuzz_target" build/libarchive.a -lz -lbz2 -llzma -lzstd -lz4 \
+    2> "$OUT/logs/harness.log" \
+    || { echo "::error::libarchive harness link failed"; grep -o "undefined reference to [^ ]*" "$OUT/logs/harness.log" | head -5 | sed 's/^/::error::/'; tail -n 10 "$OUT/logs/harness.log" | sed 's/^/::error::/'; exit 1; }
+  emit_assets; cp "$OUT/assets/archive.dict" "$OUT/dict"
+  echo libfuzzer > "$OUT/engine"
+}
+
+freetype_build() {
+  cd "$WORK"
+  fetch_pinned freetype https://gitlab.freedesktop.org/freetype/freetype.git 84255ea20269cfc0f92fd15cdfcd8afa1e7e9c8c
+  cd freetype
+  echo "::notice::freetype pinned at $(git rev-parse --short HEAD)"
+  export CC=clang CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer-no-link"
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_SHARED_LIBS=OFF \
+    -DFT_DISABLE_BZIP2=TRUE -DFT_DISABLE_BROTLI=TRUE -DFT_DISABLE_HARFBUZZ=TRUE \
+    -DFT_DISABLE_PNG=TRUE -DCMAKE_C_FLAGS="$CFLAGS" > "$OUT/logs/cmake.log" 2>&1 \
+    || { echo "::error::freetype configure failed"; tail -n 15 "$OUT/logs/cmake.log" | sed 's/^/::error::/'; exit 1; }
+  cmake --build build -j"$(nproc)" --target freetype > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::freetype build failed"; tail -n 15 "$OUT/logs/build.log" | sed 's/^/::error::/'; exit 1; }
+  emit_assets; cp "$OUT/assets/ft_fuzz.cc" "$OUT/ft_fuzz.cc"
+  clang++ -O1 -g -fsanitize=address,fuzzer -fno-omit-frame-pointer -Iinclude \
+    "$OUT/ft_fuzz.cc" -o "$OUT/bin/fuzz_target" build/libfreetype.a -lz \
+    2> "$OUT/logs/harness.log" \
+    || { echo "::error::freetype harness link failed"; grep -o "undefined reference to [^ ]*" "$OUT/logs/harness.log" | head -5 | sed 's/^/::error::/'; tail -n 10 "$OUT/logs/harness.log" | sed 's/^/::error::/'; exit 1; }
+  emit_assets; cp "$OUT/assets/sfnt.dict" "$OUT/dict"
+  echo libfuzzer > "$OUT/engine"
+}
+
 libheif_box_build() {
   cd "$WORK"
   [ -d libheif ] || git clone --depth 1 --branch v1.23.7 https://github.com/strukturag/libheif.git
@@ -194,11 +398,46 @@ CXX
 case "$MODE" in
   build)
     case "$TARGET" in
+      libarchive)
+        cd "$WORK/libarchive"
+        python3 - "$OUT/corpus" <<'PY'
+import binascii, glob, os, sys
+out = sys.argv[1]
+n = 0
+for path in sorted(glob.glob("libarchive/test/*.uu")):
+    try:
+        lines = open(path, "rb").read().splitlines()
+    except OSError:
+        continue
+    body = []
+    for line in lines:
+        if line.startswith(b"begin ") or line.strip() == b"end" or not line:
+            continue
+        try:
+            body.append(binascii.a2b_uu(line))
+        except binascii.Error:
+            continue
+    if not body:
+        continue
+    name = os.path.basename(path).replace(".uu", "")
+    open(os.path.join(out, name), "wb").write(b"".join(body))
+    n += 1
+print("::notice::libarchive seeds written: %d" % n)
+PY
+        ;;
+      freetype)
+        seeds=$(find /usr/share/fonts -type f \( -name '*.ttf' -o -name '*.otf' -o -name '*.ttc' -o -name '*.pfb' -o -name '*.pfa' \) -size -900k 2>/dev/null | head -400 || true)
+        n=0
+        for f in $seeds; do cp "$f" "$OUT/corpus/$(echo "$f" | tr '/' '_')" 2>/dev/null && n=$((n+1)) || true; done
+        echo "::notice::freetype seeds written: $n"
+        ;;
       djvulibre_mmr) djvulibre_build ;;
       jbig2dec) jbig2dec_build ;;
       libtiff_tiffcrop) libtiff_tiffcrop_build ;;
       libtiff_pixarlog) libtiff_pixarlog_build ;;
       libheif_box) libheif_box_build ;;
+      libarchive) libarchive_build ;;
+      freetype) freetype_build ;;
       *) echo "unknown target $TARGET"; exit 1 ;;
     esac
     ;;
@@ -304,6 +543,7 @@ PY
         export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1"
         "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout=25 -max_len=1048576 \
           -rss_limit_mb=8192 -artifact_prefix="$OUT/crashes/" ${DICT:+-dict="$DICT"} \
+          $([ -s "$OUT/dict" ] && echo -dict="$OUT/dict") \
           -print_final_stats=1 > "$OUT/logs/libfuzzer.log" 2>&1 || true ;;
     esac
     echo "crash files: $(find "$OUT/crashes" -type f | wc -l)"
