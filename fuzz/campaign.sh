@@ -270,6 +270,8 @@ PY
     case "$engine" in
       afl)
         export AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_NO_UI=1 AFL_NO_AFFINITY=1
+        # AFL++ aborts outright when ASAN_OPTIONS is set without symbolize=0.
+        export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=0"
         cmd=$(cat "$OUT/cmd" 2>/dev/null || echo "@@")
         set -- $cmd
         bin="$OUT/bin/$1"; shift
@@ -277,9 +279,9 @@ PY
           ${DICT:+-x "$DICT"} -- "$bin" "$@" > "$OUT/logs/afl.log" 2>&1 || true
         find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true ;;
       libfuzzer)
-        export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=0"
-        "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout=25 -max_len=1048576 -rss_limit_mb=8192 \
-          -rss_limit_mb=4096 -artifact_prefix="$OUT/crashes/" ${DICT:+-dict="$DICT"} \
+        export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1"
+        "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout=25 -max_len=1048576 \
+          -rss_limit_mb=8192 -artifact_prefix="$OUT/crashes/" ${DICT:+-dict="$DICT"} \
           -print_final_stats=1 > "$OUT/logs/libfuzzer.log" 2>&1 || true ;;
     esac
     echo "crash files: $(find "$OUT/crashes" -type f | wc -l)"
