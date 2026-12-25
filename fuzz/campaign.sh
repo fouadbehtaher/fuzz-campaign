@@ -181,8 +181,11 @@ CXX
   echo "::notice::libheif version header at ${vh:-NOT FOUND} include=${vinc:-none}"
   clang++ -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer \
     -Ilibheif/api $vinc \
-    -o "$OUT/bin/fuzz_target" "$OUT/heif_fuzzer.cc" build-fuzz/libheif/libheif.a 2> "$OUT/logs/harness.log" \
-    || { echo "::error::libheif harness link failed"; tail -n 20 "$OUT/logs/harness.log" | sed 's/^/::error::/'; exit 1; }
+    -o "$OUT/bin/fuzz_target" "$OUT/heif_fuzzer.cc" build-fuzz/libheif/libheif.a \
+    -ldl -lpthread -lm 2> "$OUT/logs/harness.log" \
+    || { echo "::error::libheif harness link failed; first undefined symbols:"
+         grep -o "undefined reference to [^ ]*" "$OUT/logs/harness.log" | head -5 | sed 's/^/::error::/' || true
+         tail -n 10 "$OUT/logs/harness.log" | sed 's/^/::error::/'; exit 1; }
   echo "::notice::libheif stage=harness done"
   echo libfuzzer > "$OUT/engine"
 }
