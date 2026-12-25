@@ -3,13 +3,15 @@
 # The workflow appends this to the job summary so the image is auditable.
 set -u
 p() { printf '%-14s %s\n' "$1" "$2"; }
-v() { command -v "$1" >/dev/null 2>&1 && "$@" 2>&1 | head -1 || echo "not installed"; }
+# First non-empty line only: several tools print a banner line first, and a
+# bare head -1 would hand back a blank.
+v() { command -v "$1" >/dev/null 2>&1 || { echo "not installed"; return; }; "$@" 2>&1 | grep -m1 . || true; }
 
 p nmap        "$(v nmap --version)"
-p masscan     "$(v masscan --version)"
+p masscan     "$(masscan --version 2>&1 | grep -i -m1 'masscan version' || echo unknown)"
 p nuclei      "$(v nuclei -version)"
 p ffuf        "$(v ffuf -V)"
-p gobuster    "$(v gobuster version)"
+p gobuster    "$( (gobuster version 2>/dev/null || gobuster --version 2>/dev/null) | grep -m1 . || echo unknown)"
 p sqlmap      "$(v sqlmap --version)"
 p nikto       "$(v nikto -Version)"
 p semgrep     "$(v semgrep --version)"
