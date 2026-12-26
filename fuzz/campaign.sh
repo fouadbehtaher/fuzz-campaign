@@ -630,16 +630,36 @@ case "$MODE" in
   prune)
     # Drop carried inputs that take too long to replay, so a window is spent
     # exploring rather than replaying them. Numbers only in the output.
-    if [ ! -x "$OUT/bin/fuzz_target" ]; then
-      echo "::notice::corpus prune skipped: no fuzz_target binary"
+    # libFuzzer targets read the file as an argument; AFL CLI targets use @@.
+    outdir="$OUT"
+    bin=""; cmdargs=()
+    if [ -x "$outdir/bin/fuzz_target" ]; then
+      bin="$outdir/bin/fuzz_target"
+    elif [ -s "$outdir/cmd" ]; then
+      read -r -a cmdline < "$outdir/cmd" || true
+      if [ "${#cmdline[@]}" -gt 0 ]; then
+        bin="$outdir/bin/${cmdline[0]}"
+        cmdargs=("${cmdline[@]:1}")
+      fi
+    fi
+    if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+      echo "::notice::corpus prune skipped: no runnable target binary"
       exit 0
     fi
     total=0; dropped=0; start=$(date +%s)
-    for f in "$OUT"/corpus/*; do
+    for f in "$outdir"/corpus/*; do
       [ -f "$f" ] || continue
       total=$((total + 1))
+      argv=()
+      for a in "${cmdargs[@]}"; do
+        if [ "$a" = "@@" ]; then argv+=("$f"); else argv+=("$a"); fi
+      done
       rc=0
-      timeout 2 "$OUT/bin/fuzz_target" "$f" >/dev/null 2>&1 || rc=$?
+      if [ "${#argv[@]}" -gt 0 ]; then
+        timeout 2 "$bin" "${argv[@]}" >/dev/null 2>&1 || rc=$?
+      else
+        timeout 2 "$bin" "$f" >/dev/null 2>&1 || rc=$?
+      fi
       if [ "$rc" -eq 124 ]; then rm -f "$f"; dropped=$((dropped + 1)); fi
       now=$(date +%s)
       if [ $((now - start)) -gt 240 ]; then break; fi
