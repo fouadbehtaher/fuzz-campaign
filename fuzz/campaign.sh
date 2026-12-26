@@ -437,6 +437,7 @@ libjpeg_turbo_build() {
     "$OUT/assets/ljpeg_fuzz.c" -o "$OUT/bin/fuzz_target" "$lib" 2> "$OUT/logs/harness.log" \
     || { echo "::error::libjpeg-turbo harness failed: $(head -3 "$OUT/logs/harness.log" | tr '\n' ' ' | head -c 300)"; exit 1; }
   echo libfuzzer > "$OUT/engine"
+  echo 10 > "$OUT/fuzz_timeout"
 }
 
 zlib_build() {
@@ -626,6 +627,25 @@ case "$MODE" in
       *) echo "unknown target $TARGET"; exit 1 ;;
     esac
     ;;
+  prune)
+    # Drop carried inputs that take too long to replay, so a window is spent
+    # exploring rather than replaying them. Numbers only in the output.
+    if [ ! -x "$OUT/bin/fuzz_target" ]; then
+      echo "::notice::corpus prune skipped: no fuzz_target binary"
+      exit 0
+    fi
+    total=0; dropped=0; start=$(date +%s)
+    for f in "$OUT"/corpus/*; do
+      [ -f "$f" ] || continue
+      total=$((total + 1))
+      timeout 2 "$OUT/bin/fuzz_target" "$f" >/dev/null 2>&1
+      rc=$?
+      if [ "$rc" -eq 124 ]; then rm -f "$f"; dropped=$((dropped + 1)); fi
+      now=$(date +%s)
+      [ $((now - start)) -gt 240 ] && break
+    done
+    echo "::notice::corpus prune: $total seen, $dropped dropped as slow"
+    ;;
   seed)
     case "$TARGET" in
       libjpeg_turbo)
@@ -802,7 +822,7 @@ PY
         find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true ;;
       libfuzzer)
         export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1"
-        "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout=25 -max_len=1048576 \
+        "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout="$(cat "$OUT/fuzz_timeout" 2>/dev/null || echo 25)" -max_len=1048576 \
           -rss_limit_mb=8192 -artifact_prefix="$OUT/crashes/" ${DICT:+-dict="$DICT"} \
           $([ -s "$OUT/dict" ] && echo -dict="$OUT/dict") \
           -print_final_stats=1 > "$OUT/logs/libfuzzer.log" 2>&1 || true ;;
