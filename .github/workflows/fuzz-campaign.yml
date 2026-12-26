@@ -100,6 +100,9 @@ jobs:
       - name: Build target under ASan
         run: bash campaign/fuzz/campaign.sh build "$TARGET" "$WORK" "$OUT"
 
+      - name: Prune slow carried inputs
+        run: bash campaign/fuzz/campaign.sh prune "$TARGET" "$WORK" "$OUT"
+
       - name: Restore the carried corpus
         run: |
           set -euo pipefail
