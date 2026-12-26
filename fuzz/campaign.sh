@@ -829,6 +829,39 @@ PY
     esac
     echo "crash files: $(find "$OUT/crashes" -type f | wc -l)"
     ;;
+  fuzz-parallel)
+    # Same engines, N workers on one box, all sharing one corpus. Used on the
+    # long-lived cloud box; the runners keep using the single-worker mode.
+    WORKERS="${6:-4}"
+    engine=$(cat "$OUT/engine")
+    mkdir -p "$OUT/crashes" "$OUT/logs"
+    case "$engine" in
+      afl)
+        export AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_NO_UI=1 AFL_NO_AFFINITY=1
+        export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=0"
+        cmd=$(cat "$OUT/cmd" 2>/dev/null || echo "@@")
+        set -- $cmd
+        bin="$OUT/bin/$1"; shift
+        i=0
+        while [ "$i" -lt "$WORKERS" ]; do
+          if [ "$i" -eq 0 ]; then role="-M m0"; else role="-S s$i"; fi
+          afl-fuzz $role -i "$OUT/corpus" -o "$OUT/afl" -V "$BUDGET" -m none -t 2000+ \
+            ${DICT:+-x "$DICT"} -- "$bin" "$@" > "$OUT/logs/afl-$i.log" 2>&1 &
+          i=$((i + 1))
+        done
+        wait
+        find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true ;;
+      libfuzzer)
+        export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1"
+        ( cd "$OUT/logs" && "$OUT/bin/fuzz_target" "$OUT/corpus" \
+            -jobs="$WORKERS" -workers="$WORKERS" -max_total_time="$BUDGET" \
+            -timeout="$(cat "$OUT/fuzz_timeout" 2>/dev/null || echo 25)" -max_len=1048576 \
+            -rss_limit_mb=8192 -artifact_prefix="$OUT/crashes/" \
+            $([ -s "$OUT/dict" ] && echo -dict="$OUT/dict") -print_final_stats=1 \
+            > "$OUT/logs/libfuzzer.log" 2>&1 || true ) ;;
+    esac
+    echo "crash files: $(find "$OUT/crashes" -type f | wc -l)"
+    ;;
   summarise)
     echo "summarise: TARGET=$TARGET WORK=$WORK OUT=$OUT"
     { ls -la "$OUT"; ls -la "$OUT/afl"; } 2>&1 | head -30 || true
@@ -836,17 +869,28 @@ PY
     execs=0; cov=null; unit="edges"
     case "$engine" in
       afl)
-        st=$(find "$OUT/afl" -name fuzzer_stats 2>/dev/null | head -1 || true)
-        if [ -n "$st" ]; then
-          execs=$(awk -F: '/^execs_done/{gsub(/ /,"",$2);print $2}' "$st" || echo 0)
-          cov=$(awk -F: '/^edges_found/{gsub(/ /,"",$2);print $2}' "$st" || echo null)
-        fi ;;
+        # Sum every instance's execs; take the highest edge count (all instances
+        # share one corpus, so the max is the fleet's coverage).
+        for st in $(find "$OUT/afl" -name fuzzer_stats 2>/dev/null || true); do
+          e=$(awk -F: '/^execs_done/{gsub(/ /,"",$2);print $2}' "$st" 2>/dev/null || echo 0)
+          c=$(awk -F: '/^edges_found/{gsub(/ /,"",$2);print $2}' "$st" 2>/dev/null || echo 0)
+          case "$e" in ''|*[!0-9]*) e=0 ;; esac
+          case "$c" in ''|*[!0-9]*) c=0 ;; esac
+          execs=$((execs + e))
+          if [ "$c" -gt "${covmax:-0}" ]; then covmax="$c"; fi
+        done
+        [ -n "${covmax:-}" ] && cov="$covmax" || cov=null ;;
       libfuzzer)
-        log="$OUT/logs/libfuzzer.log"
-        if [ -f "$log" ]; then
-          execs=$(grep -oE 'stat::number_of_executed_units: *[0-9]+' "$log" | tail -1 | grep -oE '[0-9]+' || echo 0)
-          cov=$(grep -oE 'cov: *[0-9]+' "$log" | tail -1 | grep -oE '[0-9]+' || echo null)
-        fi ;;
+        # One log for a single worker, fuzz-*.log per worker for -jobs runs.
+        for log in $(ls "$OUT"/logs/libfuzzer.log "$OUT"/logs/fuzz-*.log 2>/dev/null || true); do
+          e=$(grep -oE 'stat::number_of_executed_units: *[0-9]+' "$log" 2>/dev/null | tail -1 | grep -oE '[0-9]+' || echo 0)
+          c=$(grep -oE 'cov: *[0-9]+' "$log" 2>/dev/null | tail -1 | grep -oE '[0-9]+' || echo 0)
+          case "$e" in ''|*[!0-9]*) e=0 ;; esac
+          case "$c" in ''|*[!0-9]*) c=0 ;; esac
+          execs=$((execs + e))
+          if [ "$c" -gt "${covmax:-0}" ]; then covmax="$c"; fi
+        done
+        [ -n "${covmax:-}" ] && cov="$covmax" || cov=null ;;
     esac
     python3 - "$OUT" "$TARGET" "$engine" "$execs" "$cov" "$unit" <<'PY' > "$OUT/summary.json" || true
 import hashlib, json, os, sys
