@@ -638,11 +638,11 @@ case "$MODE" in
     for f in "$OUT"/corpus/*; do
       [ -f "$f" ] || continue
       total=$((total + 1))
-      timeout 2 "$OUT/bin/fuzz_target" "$f" >/dev/null 2>&1
-      rc=$?
+      rc=0
+      timeout 2 "$OUT/bin/fuzz_target" "$f" >/dev/null 2>&1 || rc=$?
       if [ "$rc" -eq 124 ]; then rm -f "$f"; dropped=$((dropped + 1)); fi
       now=$(date +%s)
-      [ $((now - start)) -gt 240 ] && break
+      if [ $((now - start)) -gt 240 ]; then break; fi
     done
     echo "::notice::corpus prune: $total seen, $dropped dropped as slow"
     ;;
