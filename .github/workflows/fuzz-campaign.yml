@@ -136,8 +136,19 @@ jobs:
           n=$(ls "$OUT/corpus" 2>/dev/null | wc -l)
           echo "::notice::corpus files at save: $n"
           if [ "$n" -eq 0 ]; then echo "::notice::nothing to carry"; exit 0; fi
-          find "$OUT/corpus" -maxdepth 1 -type f -size -512k 2>/dev/null | head -1500 > /tmp/carry.txt || true
+          find "$OUT/corpus" -maxdepth 1 -type f -size -512k 2>/dev/null | head -1500 > /tmp/carry_all.txt || true
+          # Cap the carried corpus by total bytes, not only by file count: a font
+          # target's 3,500-input corpus was too big for the branch push to land.
+          CAP=20000000
+          : > /tmp/carry.txt; bytes=0; skipped=0
+          while IFS= read -r f; do
+            [ -f "$f" ] || continue
+            s=$(wc -c < "$f" || echo 0)
+            if [ $((bytes + s)) -gt "$CAP" ]; then skipped=$((skipped + 1)); continue; fi
+            bytes=$((bytes + s)); echo "$f" >> /tmp/carry.txt
+          done < /tmp/carry_all.txt
           m=$(wc -l < /tmp/carry.txt)
+          echo "::notice::carry cap 20000000 bytes: $m inputs, $bytes bytes, $skipped over cap"
           if [ "$m" -eq 0 ]; then echo "::notice::nothing small enough to carry"; exit 0; fi
           url="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           rm -rf /tmp/cb && mkdir -p /tmp/cb && cd /tmp/cb
@@ -164,7 +175,7 @@ jobs:
             fi
             sleep $((i*4))
           done
-          echo "::error::could not update the corpus branch for $TARGET after 10 attempts"
+          echo "::error::could not update the corpus branch for $TARGET after 10 attempts (zip $(du -h "corpus/$TARGET.zip" 2>/dev/null | cut -f1 || echo '?'), $m inputs)"
           exit 0
 
       - name: Summarise (numbers only)
