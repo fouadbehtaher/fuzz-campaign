@@ -846,7 +846,7 @@ PY
         "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout="$(cat "$OUT/fuzz_timeout" 2>/dev/null || echo 25)" -max_len=1048576 \
           -rss_limit_mb=8192 -artifact_prefix="$OUT/crashes/" ${DICT:+-dict="$DICT"} \
           $([ -s "$OUT/dict" ] && echo -dict="$OUT/dict") \
-          -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 \
+          -fork=1 -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 \
           -print_final_stats=1 > "$OUT/logs/libfuzzer.log" 2>&1 || true ;;
     esac
     echo "crash files: $(find "$OUT/crashes" -type f | wc -l)"
