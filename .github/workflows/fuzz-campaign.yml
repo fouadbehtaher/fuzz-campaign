@@ -136,7 +136,9 @@ jobs:
           n=$(ls "$OUT/corpus" 2>/dev/null | wc -l)
           echo "::notice::corpus files at save: $n"
           if [ "$n" -eq 0 ]; then echo "::notice::nothing to carry"; exit 0; fi
-          find "$OUT/corpus" -maxdepth 1 -type f -size -512k 2>/dev/null | head -1500 > /tmp/carry_all.txt || true
+          # Smallest first: when the byte cap bites, keep many small inputs rather
+          # than a few big ones.
+          find "$OUT/corpus" -maxdepth 1 -type f -size -512k -printf '%s %p\n' 2>/dev/null | sort -n | cut -d' ' -f2- | head -1500 > /tmp/carry_all.txt || true
           # Cap the carried corpus by total bytes, not only by file count: a font
           # target's 3,500-input corpus was too big for the branch push to land.
           CAP=20000000
