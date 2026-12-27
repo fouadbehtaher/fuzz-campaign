@@ -926,7 +926,11 @@ PY
         echo "::notice::afl queue synced to corpus: $qn files, corpus now $(ls "$OUT/corpus" | wc -l)" ;;
       libfuzzer)
         export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1"
-        "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout="$(cat "$OUT/fuzz_timeout" 2>/dev/null || echo 25)" -max_len=1048576 \
+        # Fork mode can outlive -max_total_time when children keep restarting,
+        # which is what pushed two jobs into the 355-minute wall and got them
+        # cancelled with no numbers. SIGINT lets libFuzzer write its stats first.
+        tmo=$((BUDGET + 180)); [ "$tmo" -lt 600 ] && tmo=600
+        timeout -s INT "$tmo" "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout="$(cat "$OUT/fuzz_timeout" 2>/dev/null || echo 25)" -max_len=1048576 \
           -rss_limit_mb=8192 -artifact_prefix="$OUT/crashes/" ${DICT:+-dict="$DICT"} \
           $([ -s "$OUT/dict" ] && echo -dict="$OUT/dict") \
           -fork=1 -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 \
@@ -977,7 +981,8 @@ PY
         done ;;
       libfuzzer)
         export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1"
-        ( cd "$OUT/logs" && "$OUT/bin/fuzz_target" "$OUT/corpus" \
+        tmo=$((BUDGET + 180)); [ "$tmo" -lt 600 ] && tmo=600
+        ( cd "$OUT/logs" && timeout -s INT "$tmo" "$OUT/bin/fuzz_target" "$OUT/corpus" \
             -jobs="$WORKERS" -workers="$WORKERS" -max_total_time="$BUDGET" \
             -timeout="$(cat "$OUT/fuzz_timeout" 2>/dev/null || echo 25)" -max_len=1048576 \
             -rss_limit_mb=8192 -artifact_prefix="$OUT/crashes/" \
