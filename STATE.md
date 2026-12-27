@@ -73,3 +73,22 @@ inputs that take longer than the per-input timeout (campaign.sh, prune mode).
   disposition. Symbols, stacks and site labels stay in the encrypted bundle.
 - Every failure in this campaign has been in the harness or the build recipe, never
   in the target's code. Suspect the harness first.
+
+## Next target, not started: a mail parser
+
+Planned, not wired. Exim and Sendmail both sit in the Patch Rewards scope as
+high-profile mail servers, both have no OSS-Fuzz project under any name tried
+(exim, sendmail, gnu-*), and both are reachable by anyone who can open a
+connection. Both take patches from outside contributors.
+
+A day of work, and the shape matters more than the target. Feeding SMTP verbs to
+the command parser will find very little: the interesting surface is what happens
+after DATA. MIME boundary handling, header folding and continuation lines, encoded
+words, the address parser and the message-body decoder are where mail parsers
+actually break. The harness should build a well-formed envelope, then mutate the
+body and the header structure, not just the verbs.
+
+Correction worth keeping: c-ares is not a candidate. It has no project named
+"ares", but it is in OSS-Fuzz as "c-ares" with libFuzzer, AFL and honggfuzz under
+ASan, MSan and UBSan, and Google's DNS maintainer as primary contact. Check the
+project name before calling anything unfuzzed.
