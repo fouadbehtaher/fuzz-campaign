@@ -31,3 +31,12 @@ Crash records live in `crashes/`, one JSON file per crash, carrying the build, t
 - `corpus` is machine-generated. It holds one zip of the current fuzzing corpus per target and is rewritten on every run, so each run starts where the last one stopped. It is not hand-written, and its history is not kept.
 
 `deploy/attackbox` builds a separate tooling image and is not part of the fuzzing jobs.
+
+## Harness defects found and fixed
+
+Four bugs in this harness each produced a green job that had done almost nothing. They are written up with before/after numbers in `STATE.md`:
+
+- libFuzzer stopped at the first timeout or crash, so a 5.5 h window could be 20 minutes of work. Fixed with `-fork=1`, and the annotations now publish the engine's own `Done N runs in M second(s)` line so a short window cannot pass for a long one.
+- AFL targets carried their seeds instead of the queue AFL learned, so they restarted every run. The queue is now copied into the corpus before the carry step.
+- The corpus byte cap kept whatever came first. It now takes the smallest inputs first under a 20 MB per-target ceiling.
+- The corpus prune skipped every CLI-driven target because it only looked for a libFuzzer binary. It now reads the target's command line and substitutes `@@`.
