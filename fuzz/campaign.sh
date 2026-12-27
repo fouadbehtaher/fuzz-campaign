@@ -936,9 +936,13 @@ PY
     # A job that ends early looks green and reports nothing. Say what the
     # engine itself claims it did, so a short window cannot hide.
     if [ -s "$OUT/logs/libfuzzer.log" ]; then
-      end=$(grep -a -E '^Done [0-9]+ runs' "$OUT/logs/libfuzzer.log" | tail -1 || true)
+      end=$(grep -a -E 'Done [0-9]+ runs' "$OUT/logs/libfuzzer.log" | tail -1 || true)
       alr=$(grep -ac 'ALARM\|ERROR:\|deadly signal' "$OUT/logs/libfuzzer.log" 2>/dev/null || echo 0)
-      echo "::notice::fuzz end target=$TARGET engine=libfuzzer alarms=$alr log_end=${end:-none}"
+      fk=$(grep -ac '#fork:' "$OUT/logs/libfuzzer.log" 2>/dev/null || echo 0)
+      dn=$(grep -ac 'Done [0-9]* runs' "$OUT/logs/libfuzzer.log" 2>/dev/null || echo 0)
+      lc=$(grep -aoE 'cov: *[0-9]+' "$OUT/logs/libfuzzer.log" 2>/dev/null | tail -1 | grep -oE '[0-9]+' || echo 0)
+      ls1=$(wc -l < "$OUT/logs/libfuzzer.log" 2>/dev/null || echo 0)
+      echo "::notice::fuzz end target=$TARGET engine=libfuzzer alarms=$alr fork_lines=$fk done_lines=$dn last_cov=$lc log_lines=$ls1 log_end=${end:-none}"
     fi
     if [ -s "$OUT/logs/afl.log" ]; then
       end=$(grep -a -o 'Fuzzing ended\|Fuzzers are done\|Program abort' "$OUT/logs/afl.log" | tail -1 || true)
@@ -1004,7 +1008,12 @@ PY
       libfuzzer)
         # One log for a single worker, fuzz-*.log per worker for -jobs runs.
         for log in $(ls "$OUT"/logs/libfuzzer.log "$OUT"/logs/fuzz-*.log 2>/dev/null || true); do
-          e=$(grep -oE 'stat::number_of_executed_units: *[0-9]+' "$log" 2>/dev/null | tail -1 | grep -oE '[0-9]+' || echo 0)
+          # In fork mode every child prints its own stat line, so sum them.
+          # A single-process run prints one, and summing one is the same thing.
+          e=$(grep -oE 'stat::number_of_executed_units: *[0-9]+' "$log" 2>/dev/null | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}' || echo 0)
+          if [ "${e:-0}" -eq 0 ]; then
+            e=$(grep -oE 'Done [0-9]+ runs' "$log" 2>/dev/null | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}' || echo 0)
+          fi
           c=$(grep -oE 'cov: *[0-9]+' "$log" 2>/dev/null | tail -1 | grep -oE '[0-9]+' || echo 0)
           case "$e" in ''|*[!0-9]*) e=0 ;; esac
           case "$c" in ''|*[!0-9]*) c=0 ;; esac
