@@ -840,7 +840,16 @@ PY
         bin="$OUT/bin/$1"; shift
         afl-fuzz -i "$OUT/corpus" -o "$OUT/afl" -V "$BUDGET" -m none -t 2000+ \
           ${DICT:+-x "$DICT"} -- "$bin" "$@" > "$OUT/logs/afl.log" 2>&1 || true
-        find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true ;;
+        find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
+        # AFL keeps what it learned in its queue, not in the seed corpus. Without
+        # this the carry step ships the seeds again and every run starts over.
+        qn=0
+        for q in "$OUT"/afl/default/queue/id:*; do
+          [ -f "$q" ] || continue
+          qn_name=$(basename "$q" | tr -c 'A-Za-z0-9._-' '_')
+          cp -n "$q" "$OUT/corpus/queue-$qn_name" 2>/dev/null && qn=$((qn + 1)) || true
+        done
+        echo "::notice::afl queue synced to corpus: $qn files, corpus now $(ls "$OUT/corpus" | wc -l)" ;;
       libfuzzer)
         export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1"
         "$OUT/bin/fuzz_target" "$OUT/corpus" -max_total_time="$BUDGET" -timeout="$(cat "$OUT/fuzz_timeout" 2>/dev/null || echo 25)" -max_len=1048576 \
@@ -883,7 +892,11 @@ PY
           i=$((i + 1))
         done
         wait
-        find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true ;;
+        find "$OUT/afl" -path '*/crashes/id:*' -type f -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
+        for q in "$OUT"/afl/*/queue/id:*; do
+          [ -f "$q" ] || continue
+          cp -n "$q" "$OUT/corpus/queue-$(basename "$q" | tr -c 'A-Za-z0-9._-' '_')" 2>/dev/null || true
+        done ;;
       libfuzzer)
         export ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1:symbolize=1"
         ( cd "$OUT/logs" && "$OUT/bin/fuzz_target" "$OUT/corpus" \
