@@ -19,7 +19,9 @@ early: libjpeg_turbo's job finished 21 minutes in (started 01:01:33Z, completed
 01:22:25Z) with 124,480 execs.
 
 After: -fork=1 (d1416f96) so a crash, timeout or OOM is recorded and the fuzzer
-keeps going. Verified by run #44, see the "fuzz end" line below.
+keeps going. Run #44 was dispatched with jbig2dec and libjpeg_turbo in it to
+confirm the fix; the "fuzz end" line below is how you check it, by comparing the
+engine's own run time against the requested max_seconds.
 
 ## 2. AFL targets carried their seeds, not what they learned
 
