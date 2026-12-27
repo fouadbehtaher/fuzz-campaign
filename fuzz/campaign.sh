@@ -611,6 +611,50 @@ CXX
   echo libfuzzer > "$OUT/engine"
 }
 
+
+ncompress_build() {
+  cd "$WORK"
+  fetch_pinned ncompress https://github.com/vapier/ncompress.git 03592d7a4702bb83558b6f1520c2a6a5381374c8
+  cd ncompress
+  make clean > /dev/null 2>&1 || true
+  make CC=afl-clang-fast CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address" \
+       LDFLAGS="-fsanitize=address" > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::ncompress build failed: $(tail -n 3 "$OUT/logs/build.log" | tr '\n' ' ' | head -c 250)"; exit 1; }
+  [ -x compress ] || { echo "::error::ncompress produced no compress binary"; exit 1; }
+  cp compress "$OUT/bin/compress"
+  echo "::notice::ncompress built at $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  echo afl > "$OUT/engine"
+  # -d decompresses, -c writes to stdout, which afl-fuzz discards. No shell
+  # wrapper: the forkserver handshake does not survive an extra exec layer.
+  echo 'compress -d -c @@' > "$OUT/cmd"
+}
+
+cpio_build() {
+  cd "$WORK"
+  if [ ! -d cpio-2.15 ]; then
+    curl -fsSL -o cpio.tar.gz "https://ftp.gnu.org/gnu/cpio/cpio-2.15.tar.gz" \
+      || { echo "::error::cpio download failed"; exit 1; }
+    tar xzf cpio.tar.gz || { echo "::error::cpio unpack failed"; exit 1; }
+  fi
+  cd cpio-2.15
+  export CC=afl-clang-fast
+  export CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address"
+  export LDFLAGS="-fsanitize=address"
+  if [ ! -f Makefile ]; then
+    ./configure --disable-nls > "$OUT/logs/configure.log" 2>&1 \
+      || { echo "::error::cpio configure failed: $(tail -n 3 "$OUT/logs/configure.log" | tr '\n' ' ' | head -c 250)"; exit 1; }
+  fi
+  make -j"$(nproc)" > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::cpio build failed: $(grep -m1 -o 'error:.*' "$OUT/logs/build.log" | head -c 200)"; exit 1; }
+  [ -x src/cpio ] || { echo "::error::cpio produced no binary"; exit 1; }
+  cp src/cpio "$OUT/bin/cpio"
+  echo "::notice::cpio 2.15 built"
+  echo afl > "$OUT/engine"
+  # -t lists, so it parses every header without writing anything; -F reads the
+  # archive from the file afl hands it. Listing goes to stdout, discarded.
+  echo 'cpio -it -F @@' > "$OUT/cmd"
+}
+
 case "$MODE" in
   build)
     case "$TARGET" in
@@ -625,6 +669,8 @@ case "$MODE" in
       libgif) libgif_build ;;
       libarchive) libarchive_build ;;
       freetype) freetype_build ;;
+      ncompress) ncompress_build ;;
+      cpio) cpio_build ;;
       *) echo "unknown target $TARGET"; exit 1 ;;
     esac
     ;;
@@ -669,6 +715,34 @@ case "$MODE" in
     ;;
   seed)
     case "$TARGET" in
+      ncompress)
+        # Seeds come from the target's own compressor, so every one is a valid
+        # LZW stream and the gate measures the decoder rather than a parse error.
+        n=0
+        i=0
+        for f in "$WORK/ncompress/compress.c" "$WORK/ncompress/LZW.INFO" "$WORK/ncompress/README.md"; do
+          [ -f "$f" ] || continue
+          i=$((i + 1))
+          "$OUT/bin/compress" -c "$f" > "$OUT/corpus/seed-$i.Z" 2>/dev/null && n=$((n + 1)) || true
+        done
+        seq 1 4000 > /tmp/nc-long.txt 2>/dev/null || true
+        "$OUT/bin/compress" -c /tmp/nc-long.txt > "$OUT/corpus/seed-long.Z" 2>/dev/null && n=$((n + 1)) || true
+        printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > /tmp/nc-rep.txt
+        "$OUT/bin/compress" -c /tmp/nc-rep.txt > "$OUT/corpus/seed-rep.Z" 2>/dev/null && n=$((n + 1)) || true
+        echo "::notice::ncompress seeds written: $n"
+        ;;
+      cpio)
+        # One archive per format the parser handles, made by the target itself.
+        d=/tmp/cpio-seed; rm -rf "$d"; mkdir -p "$d/sub"
+        printf 'alpha\n' > "$d/a.txt"
+        seq 1 500 > "$d/sub/nums.txt" 2>/dev/null || true
+        head -c 3000 /dev/zero > "$d/zeros.bin"
+        n=0
+        for fmt in newc odc bin crc; do
+          ( cd "$d" && find . -type f | "$OUT/bin/cpio" -o -H "$fmt" > "$OUT/corpus/seed-$fmt.cpio" 2>/dev/null ) && n=$((n + 1)) || true
+        done
+        echo "::notice::cpio seeds written: $n"
+        ;;
       libjpeg_turbo)
         cd "$WORK/libjpeg_turbo"
         n=0
