@@ -850,6 +850,17 @@ PY
           -print_final_stats=1 > "$OUT/logs/libfuzzer.log" 2>&1 || true ;;
     esac
     echo "crash files: $(find "$OUT/crashes" -type f | wc -l)"
+    # A job that ends early looks green and reports nothing. Say what the
+    # engine itself claims it did, so a short window cannot hide.
+    if [ -s "$OUT/logs/libfuzzer.log" ]; then
+      end=$(grep -a -E '^Done [0-9]+ runs' "$OUT/logs/libfuzzer.log" | tail -1 || true)
+      alr=$(grep -ac 'ALARM\|ERROR:\|deadly signal' "$OUT/logs/libfuzzer.log" 2>/dev/null || echo 0)
+      echo "::notice::fuzz end target=$TARGET engine=libfuzzer alarms=$alr log_end=${end:-none}"
+    fi
+    if [ -s "$OUT/logs/afl.log" ]; then
+      end=$(grep -a -o 'Fuzzing ended\|Fuzzers are done\|Program abort' "$OUT/logs/afl.log" | tail -1 || true)
+      echo "::notice::fuzz end target=$TARGET engine=afl log_end=${end:-none}"
+    fi
     ;;
   fuzz-parallel)
     # Same engines, N workers on one box, all sharing one corpus. Used on the
