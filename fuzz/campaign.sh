@@ -613,6 +613,9 @@ CXX
 
 
 ncompress_build() {
+  # Resolve the harness path before any cd: the script is invoked by a relative
+  # path from the repo root, so $(dirname "$0") only works from there.
+  here=$(cd "$(dirname "$0")" && pwd)
   cd "$WORK"
   fetch_pinned ncompress https://github.com/vapier/ncompress.git 03592d7a4702bb83558b6f1520c2a6a5381374c8
   cd ncompress
@@ -623,7 +626,7 @@ ncompress_build() {
        LDFLAGS="-fsanitize=address" > "$OUT/logs/build.log" 2>&1 \
     || { echo "::error::ncompress CLI build failed: $(tail -n 3 "$OUT/logs/build.log" | tr '\n' ' ' | head -c 250)"; exit 1; }
   [ -x compress ] || { echo "::error::ncompress produced no compress binary"; exit 1; }
-  harness="$(dirname "$0")/ncompress_fuzz.c"
+  harness="$here/ncompress_fuzz.c"
   [ -f "$harness" ] || { echo "::error::ncompress harness source missing at $harness"; exit 1; }
   clang -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer \
     -DUTIME_H -DLSTAT -DUSERMEM=800000 -I. \
