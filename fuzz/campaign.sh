@@ -962,7 +962,8 @@ PY
       dn=$(grep -ac 'Done [0-9]* runs' "$OUT/logs/libfuzzer.log" 2>/dev/null || echo 0)
       lc=$(grep -aoE 'cov: *[0-9]+' "$OUT/logs/libfuzzer.log" 2>/dev/null | tail -1 | grep -oE '[0-9]+' || echo 0)
       ls1=$(wc -l < "$OUT/logs/libfuzzer.log" 2>/dev/null || echo 0)
-      echo "::notice::fuzz end target=$TARGET engine=libfuzzer alarms=$alr fork_lines=$fk done_lines=$dn last_cov=$lc log_lines=$ls1 log_end=${end:-none}"
+      script_rev=$(git -C "$(dirname "$0")/.." rev-parse --short HEAD 2>/dev/null || echo unknown)
+      echo "::notice::fuzz end target=$TARGET engine=libfuzzer script=$script_rev alarms=$alr fork_lines=$fk done_lines=$dn last_cov=$lc log_lines=$ls1 log_end=${end:-none}"
     fi
     if [ -s "$OUT/logs/afl.log" ]; then
       end=$(grep -a -o 'Fuzzing ended\|Fuzzers are done\|Program abort' "$OUT/logs/afl.log" | tail -1 || true)
@@ -1034,6 +1035,11 @@ PY
           e=$(grep -oE 'stat::number_of_executed_units: *[0-9]+' "$log" 2>/dev/null | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}' || echo 0)
           if [ "${e:-0}" -eq 0 ]; then
             e=$(grep -oE 'Done [0-9]+ runs' "$log" 2>/dev/null | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}' || echo 0)
+          fi
+          # Fork mode prints neither a stat line nor a closing "Done N runs";
+          # its only execution count is the "#<runs>: cov: ..." progress line.
+          if [ "${e:-0}" -eq 0 ]; then
+            e=$(grep -aoE '^#[0-9]+:' "$log" 2>/dev/null | tail -1 | tr -dc '0-9' || echo 0)
           fi
           c=$(grep -oE 'cov: *[0-9]+' "$log" 2>/dev/null | tail -1 | grep -oE '[0-9]+' || echo 0)
           case "$e" in ''|*[!0-9]*) e=0 ;; esac
