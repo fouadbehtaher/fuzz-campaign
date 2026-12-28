@@ -616,17 +616,22 @@ ncompress_build() {
   cd "$WORK"
   fetch_pinned ncompress https://github.com/vapier/ncompress.git 03592d7a4702bb83558b6f1520c2a6a5381374c8
   cd ncompress
+  # The CLI is built only to make seed streams; the fuzzed target is the
+  # decoder called directly, because the CLI tops out at 85 edges.
   make clean > /dev/null 2>&1 || true
-  make CC=afl-clang-fast CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address" \
+  make CC=clang CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address" \
        LDFLAGS="-fsanitize=address" > "$OUT/logs/build.log" 2>&1 \
-    || { echo "::error::ncompress build failed: $(tail -n 3 "$OUT/logs/build.log" | tr '\n' ' ' | head -c 250)"; exit 1; }
+    || { echo "::error::ncompress CLI build failed: $(tail -n 3 "$OUT/logs/build.log" | tr '\n' ' ' | head -c 250)"; exit 1; }
   [ -x compress ] || { echo "::error::ncompress produced no compress binary"; exit 1; }
-  cp compress "$OUT/bin/compress"
-  echo "::notice::ncompress built at $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-  echo afl > "$OUT/engine"
-  # -d decompresses, -c writes to stdout, which afl-fuzz discards. No shell
-  # wrapper: the forkserver handshake does not survive an extra exec layer.
-  echo 'compress -d -c @@' > "$OUT/cmd"
+  harness="$(dirname "$0")/ncompress_fuzz.c"
+  [ -f "$harness" ] || { echo "::error::ncompress harness source missing at $harness"; exit 1; }
+  clang -O1 -g -fno-omit-frame-pointer -fsanitize=address,fuzzer \
+    -DUTIME_H -DLSTAT -DUSERMEM=800000 -I. \
+    "$harness" -o "$OUT/bin/fuzz_target" 2> "$OUT/logs/harness.log" \
+    || { echo "::error::ncompress harness failed: $(tail -n 3 "$OUT/logs/harness.log" | tr '\n' ' ' | head -c 300)"; exit 1; }
+  echo "::notice::ncompress built at $(git rev-parse --short HEAD 2>/dev/null || echo unknown), decoder harness linked"
+  echo libfuzzer > "$OUT/engine"
+  echo 10 > "$OUT/fuzz_timeout"
 }
 
 cpio_build() {
@@ -650,9 +655,16 @@ cpio_build() {
   cp src/cpio "$OUT/bin/cpio"
   echo "::notice::cpio 2.15 built"
   echo afl > "$OUT/engine"
-  # -t lists, so it parses every header without writing anything; -F reads the
-  # archive from the file afl hands it. Listing goes to stdout, discarded.
-  echo 'cpio -it -F @@' > "$OUT/cmd"
+  # Extraction, not listing: the file-creation, hardlink, symlink and device
+  # paths are where an archive parser breaks, and -t never reaches them. The
+  # target dir is a small tmpfs so a fuzz run cannot fill the runner's disk.
+  mkdir -p "$OUT/extract"
+  if sudo -n mount -t tmpfs -o size=128m tmpfs "$OUT/extract" 2>/dev/null; then
+    echo "::notice::cpio extract dir is a 128m tmpfs"
+  else
+    echo "::notice::cpio extract dir is on disk (tmpfs mount unavailable)"
+  fi
+  echo "cpio -idm --no-absolute-filenames --quiet -D $OUT/extract -F @@" > "$OUT/cmd"
 }
 
 case "$MODE" in
@@ -720,15 +732,16 @@ case "$MODE" in
         # LZW stream and the gate measures the decoder rather than a parse error.
         n=0
         i=0
+        cli="$WORK/ncompress/compress"
         for f in "$WORK/ncompress/compress.c" "$WORK/ncompress/LZW.INFO" "$WORK/ncompress/README.md"; do
           [ -f "$f" ] || continue
           i=$((i + 1))
-          "$OUT/bin/compress" -c "$f" > "$OUT/corpus/seed-$i.Z" 2>/dev/null && n=$((n + 1)) || true
+          "$cli" -c "$f" > "$OUT/corpus/seed-$i.Z" 2>/dev/null && n=$((n + 1)) || true
         done
         seq 1 4000 > /tmp/nc-long.txt 2>/dev/null || true
-        "$OUT/bin/compress" -c /tmp/nc-long.txt > "$OUT/corpus/seed-long.Z" 2>/dev/null && n=$((n + 1)) || true
+        "$cli" -c /tmp/nc-long.txt > "$OUT/corpus/seed-long.Z" 2>/dev/null && n=$((n + 1)) || true
         printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > /tmp/nc-rep.txt
-        "$OUT/bin/compress" -c /tmp/nc-rep.txt > "$OUT/corpus/seed-rep.Z" 2>/dev/null && n=$((n + 1)) || true
+        "$cli" -c /tmp/nc-rep.txt > "$OUT/corpus/seed-rep.Z" 2>/dev/null && n=$((n + 1)) || true
         echo "::notice::ncompress seeds written: $n"
         ;;
       cpio)
