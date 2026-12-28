@@ -92,3 +92,24 @@ Correction worth keeping: c-ares is not a candidate. It has no project named
 "ares", but it is in OSS-Fuzz as "c-ares" with libFuzzer, AFL and honggfuzz under
 ASan, MSan and UBSan, and Google's DNS maintainer as primary contact. Check the
 project name before calling anything unfuzzed.
+
+## Lane closed: ncompress and cpio (28 Dec 2026)
+
+ncompress - dropped as covered. The CLI under AFL reached 85 edges over 9.2M
+executions. The decoder harness, calling the decoder directly with the CLI's
+diagnostics compiled out and its exit() caught, reached 59 libFuzzer coverage
+points over about 72.9M runs. The two counters are not directly comparable, but
+neither is a jump, and about 110M executions across both produced no ASan or
+UBSan report. The LZW decode path in a single-file decoder is simply small.
+
+cpio - plateaued after the extraction harness. Listing: 356 edges. First
+extraction window: 916 edges, 6,256,393 execs. Second extraction window: 920
+edges, 5,868,705 execs. Four edges in a full window is a plateau, so the lane is
+closed. Five crashes across the two extraction windows, every one of them a
+timeout; no memory corruption at any point.
+
+What a future window would need, if someone picks this up: a different surface,
+not more time on this one. The extraction harness still exercises a single
+process reading one archive from a file. The untried surfaces are cpio's create
+path (-o), format conversion between the four archive formats, and extraction
+with privileges (device nodes need root, which the runner does not give).
