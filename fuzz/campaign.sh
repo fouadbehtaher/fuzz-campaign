@@ -670,6 +670,62 @@ cpio_build() {
   echo "cpio -idm --no-absolute-filenames --quiet -D $OUT/extract -F @@" > "$OUT/cmd"
 }
 
+
+exim_build() {
+  cd "$WORK"
+  if [ ! -d exim-4.98 ]; then
+    curl -fsSL -o exim.tar.gz "https://ftp.exim.org/pub/exim/exim-4.98.tar.gz" \
+      || { echo "::error::exim download failed"; exit 1; }
+    tar xzf exim.tar.gz || { echo "::error::exim unpack failed"; exit 1; }
+  fi
+  cd exim-4.98
+  mkdir -p Local "$OUT/etc" "$WORK/spool" "$WORK/logs"
+  python3 - "$OUT" "$WORK" <<'PY'
+import sys
+out, work = sys.argv[1], sys.argv[2]
+res = []
+for l in open('src/EDITME').read().splitlines():
+    if l.startswith('BIN_DIRECTORY='):
+        res.append('BIN_DIRECTORY=%s/bin' % out)
+    elif l.startswith('SPOOL_DIRECTORY='):
+        res.append('SPOOL_DIRECTORY=%s/spool' % work)
+    elif l.startswith('EXIM_USER='):
+        res.append('EXIM_USER=')
+    else:
+        res.append(l)
+res += ['LOG_FILE_PATH=%s/logs/%%slog' % work,
+        'EXIM_GROUP=',
+        'CONFIGURE_FILE=%s/etc/exim.conf' % out,
+        'CFLAGS += -O1 -g -fno-omit-frame-pointer -fsanitize=address',
+        'LDFLAGS += -fsanitize=address']
+open('Local/Makefile', 'w').write('\n'.join(res) + '\n')
+PY
+  make -j"$(nproc)" > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::exim build failed: $(grep -m1 -o 'error:.*' "$OUT/logs/build.log" | head -c 220)"; tail -n 4 "$OUT/logs/build.log" | sed 's/^/::error::/'; exit 1; }
+  eximbin=$(find build-* -maxdepth 1 -name exim -type f 2>/dev/null | head -1)
+  [ -n "${eximbin:-}" ] || { echo "::error::exim produced no binary"; exit 1; }
+  cp "$eximbin" "$OUT/bin/exim"
+  # A config that accepts everything and blackholes it. acl_smtp_mime is what
+  # forces the MIME structure to be parsed before DATA is accepted, which is the
+  # surface that matters: boundaries, part headers, encoded words.
+  cat > "$OUT/etc/exim.conf" <<'CONF'
+primary_hostname = fuzz.local
+acl_smtp_mail = accept
+acl_smtp_rcpt = accept
+acl_smtp_mime = accept
+acl_smtp_data = accept
+begin routers
+blackhole:
+  driver = redirect
+  data = :blackhole:
+CONF
+  printf '#!/bin/sh\nexec "$(dirname "$0")/exim" -bS -oP "$(dirname "$0")/../spool/pid" < "$1"\n' > "$OUT/bin/exim_run"
+  chmod +x "$OUT/bin/exim_run"
+  echo "::notice::exim 4.98 built, batch-SMTP wrapper in place"
+  echo afl > "$OUT/engine"
+  echo 'exim_run @@' > "$OUT/cmd"
+}
+
 case "$MODE" in
   build)
     case "$TARGET" in
@@ -686,6 +742,7 @@ case "$MODE" in
       freetype) freetype_build ;;
       ncompress) ncompress_build ;;
       cpio) cpio_build ;;
+      exim) exim_build ;;
       *) echo "unknown target $TARGET"; exit 1 ;;
     esac
     ;;
@@ -746,6 +803,26 @@ case "$MODE" in
         printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > /tmp/nc-rep.txt
         "$cli" -c /tmp/nc-rep.txt > "$OUT/corpus/seed-rep.Z" 2>/dev/null && n=$((n + 1)) || true
         echo "::notice::ncompress seeds written: $n"
+        ;;
+      exim)
+        n=0
+        for body in plain mime; do
+          f="$OUT/corpus/seed-$body.smtp"
+          {
+            printf 'EHLO fuzz.local\nMAIL FROM:<a@example.com>\nRCPT TO:<b@example.com>\nDATA\n'
+            printf 'From: a@example.com\nTo: b@example.com\nSubject: seed\n'
+            if [ "$body" = mime ]; then
+              printf 'MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="b1"\n\n'
+              printf -- '--b1\nContent-Type: text/plain\n\nhello\n'
+              printf -- '--b1\nContent-Type: application/octet-stream\nContent-Transfer-Encoding: base64\n\naGVsbG8=\n'
+              printf -- '--b1--\n'
+            else
+              printf '\nhello world\n'
+            fi
+            printf '.\nQUIT\n'
+          } > "$f" 2>/dev/null && n=$((n + 1)) || true
+        done
+        echo "::notice::exim seeds written: $n"
         ;;
       cpio)
         # One archive per format the parser handles, made by the target itself.
