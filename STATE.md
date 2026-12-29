@@ -113,3 +113,34 @@ not more time on this one. The extraction harness still exercises a single
 process reading one archive from a file. The untried surfaces are cpio's create
 path (-o), format conversion between the four archive formats, and extraction
 with privileges (device nodes need root, which the runner does not give).
+
+## Exim lane closed: the build recipe is unfinished (29 Dec 2026)
+
+Four CI attempts at a batch-SMTP harness for exim 4.98. Every failure was in the
+recipe, none in exim's code, and the lane stops here by decision rather than by
+exhaustion.
+
+1. Tarball path: 4.98 has moved to /pub/exim/exim4/old/, the current path 404s.
+   The recipe now tries the current path, old/ and the downloads mirror in turn.
+2. Link: objects built with -fsanitize=address but the binaries linked without it,
+   because exim links with $(LFLAGS), not $(LDFLAGS). Both are set now.
+3. config.h: buildconfig reads CONFIGURE_FILE at build time, and the recipe wrote
+   the config after make. The config is written before make now.
+4. Still failing at config.h, with exim's own message ending "... in the Local
+   directory. Please review your build-time configuration." The annotation channel
+   truncates the start of that line, so the exact complaint is unread.
+
+What is still unknown, and the first thing to check next time: whether buildconfig
+accepts EXIM_USER= (empty) for an unprivileged build at all, or insists on a real
+account. Run scripts/Configure-config.h with the full log visible and read the
+whole message; if a real account is required, add a useradd step and set
+EXIM_USER/EXIM_GROUP, or build as root inside the job.
+
+The second unknown is untouched because it needs a built binary: whether a shell
+wrapper piping the file into `exim -bS` reaches exim's parser under AFL at all.
+The forkserver handshake has died on an extra exec layer before in this repo, and
+that is why the linked harness was the preferred design.
+
+Recorded capability: campaign.sh carries an exim target that downloads, configures
+and compiles exim 4.98 with ASan, a minimal accept-and-blackhole config with
+acl_smtp_mime set, and two batch-SMTP seeds. Only the config.h step blocks it.
