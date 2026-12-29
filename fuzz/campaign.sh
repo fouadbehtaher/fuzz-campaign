@@ -711,11 +711,8 @@ res += ['LOG_FILE_PATH=%s/logs/%%slog' % work,
         'LDFLAGS += -fsanitize=address']
 open('Local/Makefile', 'w').write('\n'.join(res) + '\n')
 PY
-  make -j"$(nproc)" > "$OUT/logs/build.log" 2>&1 \
-    || { echo "::error::exim build failed: $(grep -m1 -o 'error:.*' "$OUT/logs/build.log" | head -c 220)"; tail -n 4 "$OUT/logs/build.log" | sed 's/^/::error::/'; exit 1; }
-  eximbin=$(find build-* -maxdepth 1 -name exim -type f 2>/dev/null | head -1)
-  [ -n "${eximbin:-}" ] || { echo "::error::exim produced no binary"; exit 1; }
-  cp "$eximbin" "$OUT/bin/exim"
+  # buildconfig reads CONFIGURE_FILE at build time, so the config has to exist
+  # before make runs, not after.
   # A config that accepts everything and blackholes it. acl_smtp_mime is what
   # forces the MIME structure to be parsed before DATA is accepted, which is the
   # surface that matters: boundaries, part headers, encoded words.
@@ -730,6 +727,11 @@ blackhole:
   driver = redirect
   data = :blackhole:
 CONF
+  make -j"$(nproc)" > "$OUT/logs/build.log" 2>&1 \
+    || { echo "::error::exim build failed: $(grep -m1 -o 'error:.*' "$OUT/logs/build.log" | head -c 200) $(tail -n 6 "$OUT/logs/build.log" | tr '\n' ' ' | head -c 400)"; exit 1; }
+  eximbin=$(find build-* -maxdepth 1 -name exim -type f 2>/dev/null | head -1)
+  [ -n "${eximbin:-}" ] || { echo "::error::exim produced no binary"; exit 1; }
+  cp "$eximbin" "$OUT/bin/exim"
   printf '#!/bin/sh\nexec "$(dirname "$0")/exim" -bS -oP "$(dirname "$0")/../spool/pid" < "$1"\n' > "$OUT/bin/exim_run"
   chmod +x "$OUT/bin/exim_run"
   echo "::notice::exim 4.98 built, batch-SMTP wrapper in place"
