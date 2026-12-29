@@ -9,7 +9,7 @@ on:
         required: false
         default: "19800"
       targets:
-        description: "Subset of: djvulibre_mmr,jbig2dec,libtiff_tiffcrop,libtiff_pixarlog,libheif_box,libarchive,freetype,poppler,libjpeg_turbo,zlib,libgif,ncompress,cpio"
+        description: "Subset of: djvulibre_mmr,jbig2dec,libtiff_tiffcrop,libtiff_pixarlog,libheif_box,libarchive,freetype,poppler,libjpeg_turbo,zlib,libgif,ncompress,cpio,exim"
         required: false
         default: "djvulibre_mmr,jbig2dec,libtiff_tiffcrop,libtiff_pixarlog,libheif_box,libarchive,freetype,poppler,libjpeg_turbo,zlib,libgif"
 
@@ -34,7 +34,7 @@ jobs:
           python3 - "${{ inputs.targets }}" <<'PY' > matrix.json
           import json, sys
           want = [t.strip() for t in sys.argv[1].split(",") if t.strip()]
-          known = ["djvulibre_mmr","jbig2dec","libtiff_tiffcrop","libtiff_pixarlog","libheif_box","libarchive","freetype","poppler","libjpeg_turbo","zlib","libgif","ncompress","cpio"]
+          known = ["djvulibre_mmr","jbig2dec","libtiff_tiffcrop","libtiff_pixarlog","libheif_box","libarchive","freetype","poppler","libjpeg_turbo","zlib","libgif","ncompress","cpio","exim"]
           bad = [t for t in want if t not in known]
           if bad:
               raise SystemExit("unknown target(s): " + ",".join(bad))
@@ -84,7 +84,8 @@ jobs:
           sudo apt-get install -y -qq clang llvm lld cmake ninja-build autoconf automake libtool \
             pkg-config zlib1g-dev libjpeg-dev libpng-dev libwebp-dev liblerc-dev \
             libssl-dev libde265-dev libx265-dev libaom-dev libarchive-dev \
-            libfreetype6-dev libopenjp2-7-dev libbz2-dev liblzma-dev libzstd-dev liblz4-dev xxd zip unzip
+            libfreetype6-dev libopenjp2-7-dev libbz2-dev liblzma-dev libzstd-dev liblz4-dev xxd zip unzip \
+            libpcre2-dev
           clang --version | head -1
 
       - name: Build AFL++
