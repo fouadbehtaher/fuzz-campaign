@@ -674,8 +674,16 @@ cpio_build() {
 exim_build() {
   cd "$WORK"
   if [ ! -d exim-4.98 ]; then
-    curl -fsSL -o exim.tar.gz "https://ftp.exim.org/pub/exim/exim-4.98.tar.gz" \
-      || { echo "::error::exim download failed"; exit 1; }
+    # ftp.exim.org moves release tarballs into old/ once a newer one ships, so
+    # try the current path and the archive path before giving up.
+    got=0
+    for u in \
+      "https://ftp.exim.org/pub/exim/exim4/exim-4.98.tar.gz" \
+      "https://ftp.exim.org/pub/exim/exim4/old/exim-4.98.tar.gz" \
+      "https://downloads.exim.org/exim4/old/exim-4.98.tar.gz"; do
+      if curl -fsSL -o exim.tar.gz "$u"; then got=1; echo "::notice::exim tarball from $u"; break; fi
+    done
+    [ "$got" -eq 1 ] || { echo "::error::exim download failed from every known path"; exit 1; }
     tar xzf exim.tar.gz || { echo "::error::exim unpack failed"; exit 1; }
   fi
   cd exim-4.98
