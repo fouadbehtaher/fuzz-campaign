@@ -705,6 +705,9 @@ res += ['LOG_FILE_PATH=%s/logs/%%slog' % work,
         'EXIM_GROUP=',
         'CONFIGURE_FILE=%s/etc/exim.conf' % out,
         'CFLAGS += -O1 -g -fno-omit-frame-pointer -fsanitize=address',
+        # Exim links with $(LFLAGS), not LDFLAGS; without this the objects
+        # reference __asan_* and the link dies.
+        'LFLAGS += -fsanitize=address',
         'LDFLAGS += -fsanitize=address']
 open('Local/Makefile', 'w').write('\n'.join(res) + '\n')
 PY
